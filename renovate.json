@@ -18,5 +18,7 @@
       "matchUpdateTypes": ["major"]
     }
   ],
-  "rangeStrategy": "bump"
+  "rangeStrategy": "bump",
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict"
 }
