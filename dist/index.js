@@ -7732,7 +7732,7 @@ function renderCard(spec, config) {
     )
   );
   const messages = [first, ...continuation].map(
-    (card, index) => message(card, config, index === 0 ? spec.icon : void 0, index === 0)
+    (card, index) => message(card, config, index === 0 ? spec.icon : void 0, index === 0, spec.authorAvatar)
   );
   return capMessages(messages, config.maxMessages);
 }
@@ -7753,10 +7753,10 @@ ${line}` : line;
   if (current) chunks.push(current);
   return chunks;
 }
-function message(card, config, icon, first) {
+function message(card, config, icon, first, authorAvatar) {
   return {
     allowed_mentions: config.suppressMentions ? { parse: [] } : void 0,
-    avatar_url: isHttpUrl(config.avatarUrl) ? config.avatarUrl : void 0,
+    avatar_url: isHttpUrl(config.avatarUrl) ? config.avatarUrl : config.authorAvatar && isHttpUrl(authorAvatar) ? authorAvatar : void 0,
     components: [card],
     ...icon?.file ? { files: [icon.file] } : {},
     flags: IS_COMPONENTS_V2,
@@ -11652,6 +11652,7 @@ function renderPush(event, enrichment, config, context = { repoConfig: EMPTY_CON
       repoConfig
     ),
     icon: context.icon ?? avatarIcon(event),
+    authorAvatar: event.sender?.avatarUrl,
     meta: metaLine(event),
     summary,
     title
@@ -11669,6 +11670,7 @@ function renderDependencySummary(event, config, reason) {
       eyebrow: "Dependencies",
       facts: `**${plural(event.commits.length, "commit")}** \xB7 ${plural(files.length, "file")} \xB7 ${escapeMarkdown(reason)}`,
       icon: avatarIcon(event),
+      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `\u{1F4E6} Dependency update on ${code(event.refName || "unknown")}`
     },
@@ -11684,6 +11686,7 @@ function renderRefDeleted(event, config) {
       buttons: [{ label: "Repository", url: event.repository.url }],
       facts: `Last commit on it was ${code(shortSha(event.before))}.`,
       icon: avatarIcon(event),
+      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `\u{1F5D1}\uFE0F Deleted ${kind} ${code(event.refName || "unknown")}`
     },
@@ -11880,7 +11883,10 @@ function metaLine(event) {
   ]);
 }
 function avatarIcon(event) {
-  const url = event.sender?.avatarUrl || event.repository.avatarUrl;
+  if (isHttpUrl(event.repository.avatarUrl)) {
+    return { description: event.repository.owner, url: event.repository.avatarUrl };
+  }
+  const url = event.sender?.avatarUrl;
   return isHttpUrl(url) ? { description: event.actor, url } : void 0;
 }
 function pushNotes(event) {
@@ -11936,6 +11942,27 @@ async function buildActivityCard(eventName, payload, context) {
   if (context.config.dependencyUpdates === "silent" && context.config.ignoredActors.some((ignored) => ignored.toLowerCase() === actor.toLowerCase())) {
     return { skip: `actor ${actor} is ignored` };
   }
+  const result = await cardFor(eventName, payload, context);
+  if ("card" in result) {
+    result.card.authorAvatar = actorOf(eventName, payload)?.avatar_url;
+  }
+  return result;
+}
+function actorOf(eventName, payload) {
+  switch (eventName) {
+    case "pull_request":
+      return payload.pull_request?.user ?? payload.sender;
+    case "pull_request_review":
+      return payload.review?.user ?? payload.sender;
+    case "release":
+      return payload.release?.author ?? payload.sender;
+    case "issues":
+      return payload.action === "closed" ? payload.sender : payload.issue?.user ?? payload.sender;
+    default:
+      return payload.sender;
+  }
+}
+async function cardFor(eventName, payload, context) {
   switch (eventName) {
     case "pull_request":
       return pullRequestCard(payload, context);
@@ -11992,7 +12019,7 @@ async function pullRequestCard(payload, context) {
         typeof pr.additions === "number" ? `**+${formatNumber(pr.additions)}** / **\u2212${formatNumber(pr.deletions ?? 0)}**` : void 0,
         typeof pr.changed_files === "number" ? `**${formatNumber(pr.changed_files)}** ${pr.changed_files === 1 ? "file" : "files"}` : void 0
       ]),
-      icon: await iconFor(area, context) ?? userIcon(pr.user ?? payload.sender),
+      icon: await iconFor(area, context) ?? fallbackIcon(payload.repository, pr.user ?? payload.sender),
       meta: meta(pr.user ?? payload.sender, payload.repository, pr.updated_at),
       summary: brief ? void 0 : summaryParagraph(pr.body),
       title: `${emoji} ${verb} #${pr.number} \xB7 ${escapeMarkdown(truncate2(parsed.subject, 160))}`
@@ -12022,7 +12049,7 @@ async function reviewCard(payload, context) {
         }
       ],
       eyebrow: joinParts([area?.name, parsed.label]),
-      icon: await iconFor(area, context) ?? userIcon(review.user),
+      icon: await iconFor(area, context) ?? fallbackIcon(payload.repository, review.user),
       meta: meta(review.user ?? payload.sender, payload.repository, review.submitted_at),
       summary: summaryParagraph(review.body),
       title: `${approved ? "\u2705 Approved" : "\u270B Changes requested on"} #${pr.number} \xB7 ${escapeMarkdown(truncate2(parsed.subject, 160))}`
@@ -12048,7 +12075,7 @@ async function releaseCard(payload, context) {
         release.prerelease ? "Pre-release" : "Release",
         named ? code(release.tag_name) : void 0
       ]),
-      icon: await iconFor(defaults, context) ?? userIcon(release.author ?? payload.sender),
+      icon: await iconFor(defaults, context) ?? fallbackIcon(payload.repository, release.author ?? payload.sender),
       meta: meta(release.author ?? payload.sender, payload.repository, release.published_at),
       summary: (name ?? "").includes(": ") ? softenMarkdown(truncate2((name ?? "").split(/:\s+/).slice(1).join(": "), 240)) : highlights ? void 0 : summaryParagraph(release.body),
       title: named ? `\u{1F680} ${softenMarkdown(truncate2((name ?? "").split(/:\s+/)[0] ?? "", 120))}` : `\u{1F680} Released ${code(release.tag_name)}`
@@ -12084,7 +12111,7 @@ async function workflowRunCard(payload, context) {
         step ? `Failed at **${escapeMarkdown(truncate2(step, 120))}**` : void 0,
         run2.run_attempt && run2.run_attempt > 1 ? `attempt ${run2.run_attempt}` : void 0
       ]),
-      icon: await iconFor(context.repoConfig.default, context) ?? userIcon(payload.sender),
+      icon: await iconFor(context.repoConfig.default, context) ?? fallbackIcon(payload.repository, payload.sender),
       meta: meta(payload.sender, payload.repository, run2.updated_at),
       // The commit the run checked out, not the cause: say so, so a merged PR doesn't read as the culprit.
       summary: commit ? `Ran on ${branch} at ${code((run2.head_sha ?? "").slice(0, 7) || "?")}: ${escapeMarkdown(truncate2(commit, 160))}` : void 0,
@@ -12129,7 +12156,7 @@ async function issueCard(payload, context) {
       blocks: [],
       buttons: [{ label: `Issue #${issue.number}`, url: issue.html_url }],
       eyebrow: joinParts([(area ?? context.repoConfig.default)?.name, ...labels]),
-      icon: await iconFor(area, context) ?? userIcon(issue.user),
+      icon: await iconFor(area, context) ?? fallbackIcon(payload.repository, issue.user),
       meta: meta(
         action === "closed" ? payload.sender : issue.user,
         payload.repository,
@@ -12220,6 +12247,13 @@ function meta(user, repository, timestamp, branch) {
   const when = unixTime(timestamp);
   return joinParts([who, repo, branch ? code(branch) : void 0, when ? `<t:${when}:R>` : void 0]) ?? "GitHub";
 }
+function fallbackIcon(repository, user) {
+  const owner = repository?.owner;
+  if (isHttpUrl(owner?.avatar_url)) {
+    return { description: owner?.login ?? "owner", url: owner.avatar_url };
+  }
+  return userIcon(user);
+}
 function userIcon(user) {
   return isHttpUrl(user?.avatar_url) ? { description: user?.login ?? "avatar", url: user.avatar_url } : void 0;
 }
@@ -12247,6 +12281,7 @@ var SUPPORTED_EVENTS = [
 function readActionConfig(env = process.env) {
   const githubTokenInput = parseToken(getInput("github-token", env));
   return {
+    authorAvatar: parseBoolean(getInput("author-avatar", env), true),
     avatarUrl: getInput("avatar-url", env),
     configFile: getInput("config-file", env) || ".github/daisytracker.yml",
     color: parseOptionalColor(getInput("color", env)),

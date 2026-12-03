@@ -68,6 +68,8 @@ export interface CardSpec {
   icon?: CardIcon;
   /** "-# who · where · when" under the title. */
   meta: string;
+  /** The author's avatar, shown small as the message avatar when `author-avatar` is on. */
+  authorAvatar?: string;
   summary?: string;
   /** Markdown title without the leading ###. */
   title: string;
@@ -137,7 +139,7 @@ export function renderCard(spec: CardSpec, config: ActionConfig): DiscordWebhook
   );
 
   const messages = [first, ...continuation].map((card, index) =>
-    message(card, config, index === 0 ? spec.icon : undefined, index === 0),
+    message(card, config, index === 0 ? spec.icon : undefined, index === 0, spec.authorAvatar),
   );
   return capMessages(messages, config.maxMessages);
 }
@@ -164,10 +166,15 @@ function message(
   config: ActionConfig,
   icon: CardIcon | undefined,
   first: boolean,
+  authorAvatar: string | undefined,
 ): DiscordWebhookMessage {
   return {
     allowed_mentions: config.suppressMentions ? { parse: [] } : undefined,
-    avatar_url: isHttpUrl(config.avatarUrl) ? config.avatarUrl : undefined,
+    avatar_url: isHttpUrl(config.avatarUrl)
+      ? config.avatarUrl
+      : config.authorAvatar && isHttpUrl(authorAvatar)
+        ? authorAvatar
+        : undefined,
     components: [card],
     ...(icon?.file ? { files: [icon.file] } : {}),
     flags: IS_COMPONENTS_V2,

@@ -20,6 +20,10 @@ inputs:
   username:
     description: "Optional Discord webhook username override. Omit to use the webhook's configured Discord name."
     required: false
+  author-avatar:
+    description: "Show the author's avatar as the message's small avatar (the webhook's name is kept). Ignored when avatar-url is set."
+    required: false
+    default: "true"
   avatar-url:
     description: "Discord webhook avatar URL override."
     required: false

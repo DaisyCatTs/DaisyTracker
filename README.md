@@ -302,6 +302,7 @@ if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
 | `title` | event-specific title | Custom card heading. |
 | `color` | `auto` | Card accent colour as `auto`, `#rrggbb`, `0xrrggbb`, or decimal. `auto` colours by meaning: the dominant language, amber for force pushes, red for deletions. |
 | `username` | webhook default | Discord webhook username override. Omit to use the webhook's configured Discord name. |
+| `author-avatar` | `true` | Shows the author's avatar as the message's small avatar, so who did it stays visible; the webhook's name is kept. Ignored when `avatar-url` is set. |
 | `avatar-url` | webhook default | Discord webhook avatar URL override. Omit to use the webhook's configured Discord avatar. |
 | `thread-id` | empty | Existing Discord thread ID to send into. |
 | `thread-name` | empty | Thread name to create when the webhook belongs to a forum or media channel. |

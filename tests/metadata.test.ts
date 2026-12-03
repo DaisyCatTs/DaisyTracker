@@ -29,6 +29,7 @@ describe("repository metadata", () => {
     expect(metadata["max-messages"]?.default).toBe(String(config.maxMessages));
     expect(metadata["send-on-events"]?.default).toBe(config.sendOnEvents.join(","));
     expect(metadata["config-file"]?.default).toBe(config.configFile);
+    expect(metadata["author-avatar"]?.default).toBe(String(config.authorAvatar));
     expect(metadata["suppress-mentions"]?.default).toBe(String(config.suppressMentions));
     expect(metadata.username?.default).toBeUndefined();
     expect(config.username).toBe("");

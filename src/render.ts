@@ -96,6 +96,7 @@ export function renderPush(
       repoConfig,
     ),
     icon: context.icon ?? avatarIcon(event),
+    authorAvatar: event.sender?.avatarUrl,
     meta: metaLine(event),
     summary,
     title,
@@ -118,6 +119,7 @@ export function renderDependencySummary(
       eyebrow: "Dependencies",
       facts: `**${plural(event.commits.length, "commit")}** · ${plural(files.length, "file")} · ${escapeMarkdown(reason)}`,
       icon: avatarIcon(event),
+      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `📦 Dependency update on ${code(event.refName || "unknown")}`,
     },
@@ -137,6 +139,7 @@ export function renderRefDeleted(
       buttons: [{ label: "Repository", url: event.repository.url }],
       facts: `Last commit on it was ${code(shortSha(event.before))}.`,
       icon: avatarIcon(event),
+      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `🗑️ Deleted ${kind} ${code(event.refName || "unknown")}`,
     },
@@ -400,8 +403,12 @@ function metaLine(event: NormalizedPushEvent): string {
   ]) as string;
 }
 
+/** Without an area icon the card shows the repository owner's avatar (an organisation's logo). */
 function avatarIcon(event: NormalizedPushEvent): CardIcon | undefined {
-  const url = event.sender?.avatarUrl || event.repository.avatarUrl;
+  if (isHttpUrl(event.repository.avatarUrl)) {
+    return { description: event.repository.owner, url: event.repository.avatarUrl };
+  }
+  const url = event.sender?.avatarUrl;
   return isHttpUrl(url) ? { description: event.actor, url } : undefined;
 }
 

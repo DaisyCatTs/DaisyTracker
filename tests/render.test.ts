@@ -159,10 +159,32 @@ describe("renderPush: icons", () => {
     expect(allText(message)).toContain("-# Evvect tooling · Feature");
   });
 
-  test("falls back to the pusher's avatar, never a language logo", async () => {
+  test("falls back to the repository owner's logo, never a language logo", async () => {
+    const payload = cloneSinglePayload();
+    (payload.repository as { owner: { avatar_url: string } }).owner.avatar_url =
+      "https://avatars.example/org-logo.png";
+    const message = only(
+      renderPush(eventFromPayload(payload), enrichmentOf(MERGE_FILES), defaultConfig()),
+    );
+    expect(headerOf(message).accessory?.media.url).toBe("https://avatars.example/org-logo.png");
+    // The author stays visible as the message's small avatar.
+    expect(message.avatar_url).toBe("https://github.com/DaisyCatTs.png");
+  });
+
+  test("author-avatar false and avatar-url keep the webhook's own avatar or the set one", async () => {
     const event = await fixtureEvent("push.single.json");
-    const message = only(renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig()));
-    expect(headerOf(message).accessory?.media.url).toBe("https://github.com/DaisyCatTs.png");
+    const off = only(
+      renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig({ authorAvatar: false })),
+    );
+    expect(off.avatar_url).toBeUndefined();
+    const fixed = only(
+      renderPush(
+        event,
+        enrichmentOf(MERGE_FILES),
+        defaultConfig({ avatarUrl: "https://cdn.example/bot.png" }),
+      ),
+    );
+    expect(fixed.avatar_url).toBe("https://cdn.example/bot.png");
   });
 
   test("uploads repository icons as attachments", async () => {

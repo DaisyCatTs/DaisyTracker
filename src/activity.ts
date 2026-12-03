@@ -48,6 +48,7 @@ interface User {
 interface Repository {
   full_name?: string;
   html_url?: string;
+  owner?: { avatar_url?: string; login?: string };
 }
 
 interface PullRequestPayload {
@@ -138,6 +139,33 @@ export async function buildActivityCard(
     return { skip: `actor ${actor} is ignored` };
   }
 
+  const result = await cardFor(eventName, payload, context);
+  if ("card" in result) {
+    result.card.authorAvatar = actorOf(eventName, payload)?.avatar_url;
+  }
+  return result;
+}
+
+function actorOf(eventName: ActivityEventName, payload: ActivityPayload): User | undefined {
+  switch (eventName) {
+    case "pull_request":
+      return payload.pull_request?.user ?? payload.sender;
+    case "pull_request_review":
+      return payload.review?.user ?? payload.sender;
+    case "release":
+      return payload.release?.author ?? payload.sender;
+    case "issues":
+      return payload.action === "closed" ? payload.sender : (payload.issue?.user ?? payload.sender);
+    default:
+      return payload.sender;
+  }
+}
+
+async function cardFor(
+  eventName: ActivityEventName,
+  payload: ActivityPayload,
+  context: ActivityContext,
+): Promise<ActivityResult> {
   switch (eventName) {
     case "pull_request":
       return pullRequestCard(payload, context);
@@ -215,7 +243,9 @@ async function pullRequestCard(
               ? `**${formatNumber(pr.changed_files)}** ${pr.changed_files === 1 ? "file" : "files"}`
               : undefined,
           ]),
-      icon: (await iconFor(area, context)) ?? userIcon(pr.user ?? payload.sender),
+      icon:
+        (await iconFor(area, context)) ??
+        fallbackIcon(payload.repository, pr.user ?? payload.sender),
       meta: meta(pr.user ?? payload.sender, payload.repository, pr.updated_at),
       summary: brief ? undefined : summaryParagraph(pr.body),
       title: `${emoji} ${verb} #${pr.number} · ${escapeMarkdown(truncate(parsed.subject, 160))}`,
@@ -250,7 +280,7 @@ async function reviewCard(
         },
       ],
       eyebrow: joinParts([area?.name, parsed.label]),
-      icon: (await iconFor(area, context)) ?? userIcon(review.user),
+      icon: (await iconFor(area, context)) ?? fallbackIcon(payload.repository, review.user),
       meta: meta(review.user ?? payload.sender, payload.repository, review.submitted_at),
       summary: summaryParagraph(review.body),
       title: `${approved ? "✅ Approved" : "✋ Changes requested on"} #${pr.number} · ${escapeMarkdown(truncate(parsed.subject, 160))}`,
@@ -280,7 +310,9 @@ async function releaseCard(
         release.prerelease ? "Pre-release" : "Release",
         named ? code(release.tag_name) : undefined,
       ]),
-      icon: (await iconFor(defaults, context)) ?? userIcon(release.author ?? payload.sender),
+      icon:
+        (await iconFor(defaults, context)) ??
+        fallbackIcon(payload.repository, release.author ?? payload.sender),
       meta: meta(release.author ?? payload.sender, payload.repository, release.published_at),
       summary: (name ?? "").includes(": ")
         ? softenMarkdown(truncate((name ?? "").split(/:\s+/).slice(1).join(": "), 240))
@@ -331,7 +363,9 @@ async function workflowRunCard(
         step ? `Failed at **${escapeMarkdown(truncate(step, 120))}**` : undefined,
         run.run_attempt && run.run_attempt > 1 ? `attempt ${run.run_attempt}` : undefined,
       ]),
-      icon: (await iconFor(context.repoConfig.default, context)) ?? userIcon(payload.sender),
+      icon:
+        (await iconFor(context.repoConfig.default, context)) ??
+        fallbackIcon(payload.repository, payload.sender),
       meta: meta(payload.sender, payload.repository, run.updated_at),
       // The commit the run checked out, not the cause: say so, so a merged PR doesn't read as the culprit.
       summary: commit
@@ -394,7 +428,7 @@ async function issueCard(
       blocks: [],
       buttons: [{ label: `Issue #${issue.number}`, url: issue.html_url }],
       eyebrow: joinParts([(area ?? context.repoConfig.default)?.name, ...labels]),
-      icon: (await iconFor(area, context)) ?? userIcon(issue.user),
+      icon: (await iconFor(area, context)) ?? fallbackIcon(payload.repository, issue.user),
       meta: meta(
         action === "closed" ? payload.sender : issue.user,
         payload.repository,
@@ -532,6 +566,18 @@ function meta(
     joinParts([who, repo, branch ? code(branch) : undefined, when ? `<t:${when}:R>` : undefined]) ??
     "GitHub"
   );
+}
+
+/** The repository owner's avatar (an organisation's logo), else the person's. */
+function fallbackIcon(
+  repository: Repository | undefined,
+  user: User | undefined,
+): CardIcon | undefined {
+  const owner = repository?.owner;
+  if (isHttpUrl(owner?.avatar_url)) {
+    return { description: owner?.login ?? "owner", url: owner.avatar_url };
+  }
+  return userIcon(user);
 }
 
 function userIcon(user: User | undefined): CardIcon | undefined {
