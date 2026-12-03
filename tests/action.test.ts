@@ -37,7 +37,9 @@ describe("Action runtime", () => {
 
     expect(calls).toHaveLength(1);
     const body = JSON.parse(String(calls[0]?.body));
-    expect(body.embeds[0].title).toBe("Push delivered");
+    expect(body.flags).toBe(32768);
+    expect(JSON.stringify(body.components)).toContain("Modernize Discord notification");
+    expect(body.embeds).toBeUndefined();
     expect(body.allowed_mentions).toEqual({ parse: [] });
     expect(process.exitCode).not.toBe(1);
   });
@@ -84,7 +86,7 @@ describe("Action runtime", () => {
     );
 
     expect(calls).toHaveLength(1);
-    expect(JSON.parse(String(calls[0]?.body)).embeds[0].title).toBe("Dependency update summarized");
+    expect(String(calls[0]?.body)).toContain("📦 Dependency update on");
   });
 
   test("dependency full mode sends normal push summaries", async () => {
@@ -107,7 +109,7 @@ describe("Action runtime", () => {
     );
 
     expect(calls).toHaveLength(1);
-    expect(JSON.parse(String(calls[0]?.body)).embeds[0].title).toBe("Push delivered");
+    expect(String(calls[0]?.body)).toContain("Update dependency typescript to v6");
   });
 
   test("unsupported events exit successfully", async () => {
@@ -119,8 +121,8 @@ describe("Action runtime", () => {
 
     await run(
       {
-        GITHUB_EVENT_NAME: "issues",
-        INPUT_SEND_ON_EVENTS: "issues",
+        GITHUB_EVENT_NAME: "star",
+        INPUT_SEND_ON_EVENTS: "star",
       },
       fetchMock as unknown as typeof fetch,
     );
@@ -192,7 +194,7 @@ describe("Action runtime", () => {
 });
 
 async function writeTempEvent(name: string, payload: unknown): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "gitracker-"));
+  const directory = await mkdtemp(join(tmpdir(), "daisytracker-"));
   const path = join(directory, `${name}.json`);
   await writeFile(path, JSON.stringify(payload), "utf8");
   return path;

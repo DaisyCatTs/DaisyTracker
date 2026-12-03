@@ -71,8 +71,14 @@ function globToRegex(pattern: string): string {
     const nextCharacter = pattern[index + 1];
 
     if (character === "*" && nextCharacter === "*") {
-      regex += ".*";
-      index += 1;
+      // "**/" also matches zero directories, so "**/*.json" matches "a.json".
+      if (pattern[index + 2] === "/") {
+        regex += "(?:.*/)?";
+        index += 2;
+      } else {
+        regex += ".*";
+        index += 1;
+      }
       continue;
     }
 

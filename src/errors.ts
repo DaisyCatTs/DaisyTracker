@@ -46,5 +46,5 @@ export function redactSecrets(value: string, secrets: string[] = []): string {
 }
 
 export function redactWebhookUrl(value: string): string {
-  return value.replace(/(\/api\/webhooks\/\d+\/)[^/?\s"']+/gi, "$1***");
+  return value.replace(/(\/api(?:\/v\d+)?\/webhooks\/\d+\/)[^/?\s"']+/gi, "$1***");
 }

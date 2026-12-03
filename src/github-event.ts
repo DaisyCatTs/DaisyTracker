@@ -70,6 +70,25 @@ interface WebhookSender {
   login?: string;
 }
 
+/** The raw event JSON GitHub wrote for this run. */
+export async function readEventPayload(env: Env = process.env): Promise<Record<string, unknown>> {
+  const eventPath = env.GITHUB_EVENT_PATH;
+  if (!eventPath) {
+    throw new DaisyTrackerError(
+      "Missing GITHUB_EVENT_PATH. DaisyTracker must run inside GitHub Actions.",
+      { kind: "configuration" },
+    );
+  }
+  try {
+    return JSON.parse(await readFile(eventPath, "utf8")) as Record<string, unknown>;
+  } catch (error) {
+    throw new DaisyTrackerError("Could not read or parse the GitHub event payload.", {
+      cause: error,
+      kind: "configuration",
+    });
+  }
+}
+
 export async function loadGitHubEvent(env: Env = process.env): Promise<NormalizedEvent> {
   const eventName = env.GITHUB_EVENT_NAME || "push";
 

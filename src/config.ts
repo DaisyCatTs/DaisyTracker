@@ -4,6 +4,16 @@ import type { ActionConfig, DependencyUpdateMode } from "./types";
 const DEFAULT_IGNORED_ACTORS = ["dependabot[bot]", "renovate[bot]", "github-actions[bot]"];
 const DEFAULT_IGNORED_BRANCHES = ["renovate/**", "dependabot/**"];
 
+/** Every event DaisyTracker can report; the workflow's `on:` block decides which arrive. */
+export const SUPPORTED_EVENTS = [
+  "push",
+  "pull_request",
+  "pull_request_review",
+  "release",
+  "workflow_run",
+  "issues",
+];
+
 type Env = NodeJS.ProcessEnv;
 
 export function readActionConfig(env: Env = process.env): ActionConfig {
@@ -11,6 +21,7 @@ export function readActionConfig(env: Env = process.env): ActionConfig {
 
   return {
     avatarUrl: getInput("avatar-url", env),
+    configFile: getInput("config-file", env) || ".github/daisytracker.yml",
     color: parseOptionalColor(getInput("color", env)),
     dependencyUpdates: parseDependencyUpdateMode(getInput("dependency-updates", env) || "silent"),
     discordWebhookUrl: getInput("discord-webhook-url", env) || env.DISCORD_WEBHOOK_URL || "",
@@ -19,9 +30,9 @@ export function readActionConfig(env: Env = process.env): ActionConfig {
     ignoredActors: parseCsv(getInput("ignored-actors", env), DEFAULT_IGNORED_ACTORS),
     ignoredBranches: parseCsv(getInput("ignored-branches", env), DEFAULT_IGNORED_BRANCHES),
     maxCommits: parsePositiveInteger(getInput("max-commits", env), 10, 1, 50),
-    maxFilesPerSection: parsePositiveInteger(getInput("max-files-per-section", env), 10, 0, 50),
+    maxFilesPerSection: parsePositiveInteger(getInput("max-files-per-section", env), 6, 0, 50),
     maxMessages: parsePositiveInteger(getInput("max-messages", env), 5, 1, 10),
-    sendOnEvents: parseCsv(getInput("send-on-events", env), ["push"]).map((event) =>
+    sendOnEvents: parseCsv(getInput("send-on-events", env), SUPPORTED_EVENTS).map((event) =>
       event.toLowerCase(),
     ),
     suppressMentions: parseBoolean(getInput("suppress-mentions", env), true),

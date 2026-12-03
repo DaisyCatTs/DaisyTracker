@@ -1,260 +1,260 @@
 import { describe, expect, test } from "bun:test";
-import { sendDiscordPayloads } from "../src/discord";
+import { container, type DiscordWebhookMessage, IS_COMPONENTS_V2, text } from "../src/components";
+import { sendDiscordMessages } from "../src/discord";
+import { DaisyTrackerError } from "../src/errors";
+import { jsonResponse, noSleep, WEBHOOK_URL } from "./helpers";
 
-const payload = {
-  embeds: [{ description: "hello", title: "DaisyTracker" }],
-};
+function card(content = "hello", threadName?: string): DiscordWebhookMessage {
+  return {
+    allowed_mentions: { parse: [] },
+    components: [container([text(content)], 0x22c55e)],
+    flags: IS_COMPONENTS_V2,
+    thread_name: threadName,
+  };
+}
 
-describe("Discord webhook sender", () => {
-  test("adds wait=true to webhook requests", async () => {
-    const urls: string[] = [];
-    const fetchMock = async (url: string | URL | Request) => {
-      urls.push(String(url));
-      return new Response("", { status: 204 });
-    };
+type Call = { body: Record<string, unknown>; url: string };
 
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
-    });
+function recorder(responses: Array<() => Response>) {
+  const calls: Call[] = [];
+  const fetchMock = async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ body: JSON.parse(String(init?.body)), url: String(url) });
+    const next = responses[Math.min(calls.length - 1, responses.length - 1)];
+    if (!next) throw new Error("no response configured");
+    return next();
+  };
+  return { calls, fetch: fetchMock as unknown as typeof fetch };
+}
 
-    expect(urls[0]).toContain("wait=true");
+const ok =
+  (id = "1", channelId = "c1") =>
+  () =>
+    jsonResponse({ channel_id: channelId, flags: IS_COMPONENTS_V2, id });
+
+describe("sendDiscordMessages", () => {
+  test("posts V2 messages with wait and with_components", async () => {
+    const { calls, fetch } = recorder([ok("42")]);
+    const delivered = await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch });
+
+    const url = new URL(calls[0]!.url);
+    expect(url.searchParams.get("wait")).toBe("true");
+    expect(url.searchParams.get("with_components")).toBe("true");
+    expect(calls[0]!.body.flags).toBe(IS_COMPONENTS_V2);
+    expect(delivered).toEqual([
+      { channelId: "c1", components: 2, flags: IS_COMPONENTS_V2, id: "42" },
+    ]);
   });
 
-  test("appends thread-id to webhook requests", async () => {
-    const urls: string[] = [];
-    const fetchMock = async (url: string | URL | Request) => {
-      urls.push(String(url));
-      return new Response("", { status: 204 });
-    };
-
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
-      threadId: "987654321",
-    });
-
-    expect(urls[0]).toContain("thread_id=987654321");
+  test("sends into a configured thread", async () => {
+    const { calls, fetch } = recorder([ok()]);
+    await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch, threadId: "987654321" });
+    expect(new URL(calls[0]!.url).searchParams.get("thread_id")).toBe("987654321");
   });
 
-  test("retries rate-limited webhook requests", async () => {
-    let calls = 0;
-    const fetchMock = async () => {
-      calls += 1;
-      if (calls === 1) {
-        return new Response(JSON.stringify({ retry_after: 0 }), { status: 429 });
-      }
+  test("creates a forum thread once and sends follow-ups into it", async () => {
+    const { calls, fetch } = recorder([ok("1", "thread-55"), ok("2", "thread-55")]);
+    await sendDiscordMessages(WEBHOOK_URL, [card("a", "Pushes"), card("b")], { fetch });
 
-      return new Response("", { status: 204 });
-    };
-
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
-      sleep: async () => undefined,
-    });
-
-    expect(calls).toBe(2);
+    expect(calls[0]!.body.thread_name).toBe("Pushes");
+    expect(new URL(calls[0]!.url).searchParams.has("thread_id")).toBe(false);
+    expect(calls[1]!.body.thread_name).toBeUndefined();
+    expect(new URL(calls[1]!.url).searchParams.get("thread_id")).toBe("thread-55");
   });
 
-  test("uses retry-after headers for rate limits", async () => {
+  test("retries 429 using retry_after from the body", async () => {
     const delays: number[] = [];
-    let calls = 0;
-    const fetchMock = async () => {
-      calls += 1;
-      if (calls === 1) {
-        return new Response("", {
-          headers: { "retry-after": "0.25" },
-          status: 429,
-        });
-      }
-
-      return new Response("", { status: 204 });
-    };
-
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
-      sleep: async (milliseconds) => {
-        delays.push(milliseconds);
+    const { calls, fetch } = recorder([
+      () => jsonResponse({ global: false, retry_after: 1.5 }, { status: 429 }),
+      ok(),
+    ]);
+    await sendDiscordMessages(WEBHOOK_URL, [card()], {
+      fetch,
+      sleep: async (ms) => {
+        delays.push(ms);
       },
     });
-
-    expect(delays).toEqual([250]);
+    expect(calls).toHaveLength(2);
+    expect(delays).toEqual([1550]);
   });
 
-  test("parses retry-after HTTP-date headers for rate limits", async () => {
+  test("retries 429 using retry-after headers when the body has none", async () => {
     const delays: number[] = [];
-    let calls = 0;
-    const fetchMock = async () => {
-      calls += 1;
-      if (calls === 1) {
-        return new Response("", {
-          headers: { "retry-after": new Date(Date.now() + 1000).toUTCString() },
-          status: 429,
-        });
-      }
-
-      return new Response("", { status: 204 });
-    };
-
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
-      sleep: async (milliseconds) => {
-        delays.push(milliseconds);
+    const { fetch } = recorder([
+      () => new Response("", { headers: { "retry-after": "0.25" }, status: 429 }),
+      ok(),
+    ]);
+    await sendDiscordMessages(WEBHOOK_URL, [card()], {
+      fetch,
+      sleep: async (ms) => {
+        delays.push(ms);
       },
     });
-
-    expect(delays[0]).toBeGreaterThanOrEqual(0);
-    expect(delays[0]).toBeLessThanOrEqual(10_000);
+    expect(delays).toEqual([300]);
   });
 
-  test("uses x-ratelimit-reset-after when retry-after is absent", async () => {
+  test("waits for an empty rate-limit bucket before the next message", async () => {
     const delays: number[] = [];
-    let calls = 0;
-    const fetchMock = async () => {
-      calls += 1;
-      if (calls === 1) {
-        return new Response("", {
-          headers: { "x-ratelimit-reset-after": "0.5" },
-          status: 429,
-        });
-      }
-
-      return new Response("", { status: 204 });
-    };
-
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
-      sleep: async (milliseconds) => {
-        delays.push(milliseconds);
+    const { calls, fetch } = recorder([
+      () =>
+        jsonResponse(
+          { id: "1" },
+          { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "2" } },
+        ),
+      ok("2"),
+    ]);
+    await sendDiscordMessages(WEBHOOK_URL, [card("a"), card("b")], {
+      fetch,
+      sleep: async (ms) => {
+        delays.push(ms);
       },
     });
-
-    expect(delays).toEqual([500]);
+    expect(calls).toHaveLength(2);
+    expect(delays).toEqual([2000]);
   });
 
-  test("retries server errors", async () => {
-    let calls = 0;
-    const fetchMock = async () => {
-      calls += 1;
-      return new Response("", { status: calls === 1 ? 502 : 204 });
-    };
+  test("retries 5xx and network errors, then gives up with a redacted error", async () => {
+    let attempts = 0;
+    const fetchMock = (async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error(`socket hang up at ${WEBHOOK_URL}`);
+      return new Response(`boom ${WEBHOOK_URL}`, { status: 502 });
+    }) as unknown as typeof fetch;
 
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
-      sleep: async () => undefined,
-    });
-
-    expect(calls).toBe(2);
-  });
-
-  test("uses capped exponential fallback delays for server errors", async () => {
-    const delays: number[] = [];
-    let calls = 0;
-    const fetchMock = async () => {
-      calls += 1;
-      return new Response("", { status: calls < 3 ? 502 : 204 });
-    };
-
-    await sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-      fetch: fetchMock as unknown as typeof fetch,
+    const error = await sendDiscordMessages(WEBHOOK_URL, [card()], {
+      fetch: fetchMock,
       maxAttempts: 3,
-      sleep: async (milliseconds) => {
-        delays.push(milliseconds);
-      },
+      sleep: noSleep,
+    }).catch((caught: unknown) => caught);
+
+    expect(attempts).toBe(3);
+    expect(error).toBeInstanceOf(DaisyTrackerError);
+    expect((error as DaisyTrackerError).kind).toBe("delivery");
+    expect((error as Error).message).toContain("502");
+    expect((error as Error).message).not.toContain("secret-token");
+  });
+
+  test("does not retry 400 and reports the Discord error", async () => {
+    const { calls, fetch } = recorder([
+      () => jsonResponse({ code: 50035, message: "Invalid Form Body" }, { status: 400 }),
+    ]);
+    const error = await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch, sleep: noSleep }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(calls).toHaveLength(1);
+    expect((error as DaisyTrackerError).kind).toBe("delivery");
+    expect((error as DaisyTrackerError).retryable).toBe(false);
+    expect((error as Error).message).toContain("Invalid Form Body");
+  });
+
+  test("treats 404 as a configuration error", async () => {
+    const { fetch } = recorder([
+      () => jsonResponse({ message: "Unknown Webhook" }, { status: 404 }),
+    ]);
+    const error = await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch }).catch(
+      (caught: unknown) => caught,
+    );
+    expect((error as DaisyTrackerError).kind).toBe("configuration");
+  });
+
+  test("validates every message before sending any", async () => {
+    const { calls, fetch } = recorder([ok()]);
+    const bad: DiscordWebhookMessage = {
+      ...card(),
+      components: [container([text("x".repeat(4001))])],
+    };
+    const error = await sendDiscordMessages(WEBHOOK_URL, [card(), bad], { fetch }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(calls).toHaveLength(0);
+    expect((error as Error).message).toContain("4001 text characters");
+  });
+
+  test.each([
+    ["not a url", "not a valid URL"],
+    ["http://discord.com/api/webhooks/1/t", "https"],
+    ["https://discord.com/channels/1/2", "should look like"],
+  ])("rejects bad webhook URL %s", async (url, reason) => {
+    const error = await sendDiscordMessages(url, [card()]).catch((caught: unknown) => caught);
+    expect((error as DaisyTrackerError).kind).toBe("configuration");
+    expect((error as Error).message).toContain(reason);
+  });
+
+  test("accepts versioned and canary webhook URLs", async () => {
+    const { calls, fetch } = recorder([ok()]);
+    await sendDiscordMessages("https://canary.discord.com/api/v10/webhooks/1/abc", [card()], {
+      fetch,
     });
+    expect(calls).toHaveLength(1);
+  });
+});
 
-    expect(delays).toEqual([1000, 2000]);
+describe("redaction", () => {
+  test("hides the token of versioned webhook URLs in errors", async () => {
+    const url = "https://discord.com/api/v10/webhooks/1/super-secret-token";
+    const fetchMock = (async () =>
+      new Response(`bad ${url}`, { status: 400 })) as unknown as typeof fetch;
+    const error = await sendDiscordMessages(url, [card()], { fetch: fetchMock }).catch(
+      (caught: unknown) => caught,
+    );
+    expect((error as Error).message).not.toContain("super-secret-token");
   });
 
-  test("does not retry bad requests", async () => {
+  test("does not retry timeouts or 500s, which may already have posted", async () => {
     let calls = 0;
-    const fetchMock = async () => {
+    const timeout = (async () => {
       calls += 1;
-      return new Response("bad payload", { status: 400 });
-    };
+      throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    }) as unknown as typeof fetch;
+    await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch: timeout, sleep: noSleep }).catch(
+      () => undefined,
+    );
+    expect(calls).toBe(1);
 
-    await expect(
-      sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-        fetch: fetchMock as unknown as typeof fetch,
-      }),
-    ).rejects.toThrow("400");
+    calls = 0;
+    const serverError = (async () => {
+      calls += 1;
+      return new Response("", { status: 500 });
+    }) as unknown as typeof fetch;
+    await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch: serverError, sleep: noSleep }).catch(
+      () => undefined,
+    );
     expect(calls).toBe(1);
   });
 
-  test("does not retry missing or unauthorized webhooks", async () => {
+  test("names already-delivered messages when a later one fails", async () => {
     let calls = 0;
-    const fetchMock = async () => {
+    const fetchMock = (async () => {
       calls += 1;
-      return new Response("missing", { status: 404 });
-    };
-
-    await expect(
-      sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-        fetch: fetchMock as unknown as typeof fetch,
-      }),
-    ).rejects.toThrow("404");
-    expect(calls).toBe(1);
+      return calls === 1 ? jsonResponse({ id: "111" }) : new Response("nope", { status: 400 });
+    }) as unknown as typeof fetch;
+    const error = await sendDiscordMessages(WEBHOOK_URL, [card("a"), card("b")], {
+      fetch: fetchMock,
+    }).catch((caught: unknown) => caught);
+    expect((error as Error).message).toContain("Already delivered: 111.");
   });
 
-  test("redacts webhook tokens in errors", async () => {
-    const fetchMock = async () => new Response("bad payload", { status: 400 });
-
-    await expect(
-      sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-        fetch: fetchMock as unknown as typeof fetch,
-      }),
-    ).rejects.toThrow("webhooks/123/***");
-  });
-
-  test("redacts webhook and configured secret values from response snippets", async () => {
-    const fetchMock = async () =>
-      new Response("bad payload secret-token github-secret", { status: 400 });
-
-    await expect(
-      sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-        fetch: fetchMock as unknown as typeof fetch,
-        redactValues: ["github-secret"],
-      }),
-    ).rejects.toThrow("bad payload *** ***");
-  });
-
-  test("times out webhook requests", async () => {
-    const fetchMock = async (_url: string | URL | Request, init?: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => {
-          const error = new Error("aborted secret-token");
-          error.name = "AbortError";
-          reject(error);
-        });
-      });
-
-    await expect(
-      sendDiscordPayloads("https://discord.com/api/webhooks/123/secret-token", [payload], {
-        fetch: fetchMock as unknown as typeof fetch,
-        maxAttempts: 1,
-        timeoutMs: 1,
-      }),
-    ).rejects.toThrow("request timed out after 1ms");
-  });
-
-  test("rejects non-https webhook URLs", async () => {
-    await expect(
-      sendDiscordPayloads("http://discord.com/api/webhooks/123/token", [payload]),
-    ).rejects.toThrow("https");
-  });
-
-  test("rejects invalid payloads before sending", async () => {
-    let calls = 0;
-    const fetchMock = async () => {
-      calls += 1;
-      return new Response("", { status: 204 });
-    };
-
-    await expect(
-      sendDiscordPayloads(
-        "https://discord.com/api/webhooks/123/token",
-        [{ embeds: [{ title: "x".repeat(300) }] }],
-        { fetch: fetchMock as unknown as typeof fetch },
-      ),
-    ).rejects.toThrow("title");
-    expect(calls).toBe(0);
+  test("uploads attachments as multipart with payload_json", async () => {
+    let body: unknown;
+    const fetchMock = (async (_url: string, init?: RequestInit) => {
+      body = init?.body;
+      return jsonResponse({ id: "1" });
+    }) as unknown as typeof fetch;
+    await sendDiscordMessages(
+      WEBHOOK_URL,
+      [
+        {
+          ...card(),
+          files: [{ contentType: "image/png", data: new Uint8Array([1]), name: "area-x.png" }],
+        },
+      ],
+      { fetch: fetchMock },
+    );
+    expect(body).toBeInstanceOf(FormData);
+    const form = body as FormData;
+    expect(JSON.parse(String(form.get("payload_json"))).attachments).toEqual([
+      { filename: "area-x.png", id: 0 },
+    ]);
+    expect(JSON.parse(String(form.get("payload_json"))).files).toBeUndefined();
+    expect(form.get("files[0]")).toBeInstanceOf(Blob);
   });
 });

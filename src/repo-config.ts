@@ -1,0 +1,272 @@
+/**
+ * Optional per-repository settings in `.github/daisytracker.yml`, read from the repository at
+ * the commit being reported (so a private repository needs no extra secret):
+ *
+ *   default:                       # icon and name for cards that touch no listed area
+ *     name: Evvect Media
+ *     icon: .github/daisytracker/icons/evvect.png
+ *   areas:                         # first match by changed lines wins the card's icon
+ *     - name: Evvect Playout
+ *       paths: ["apps/playout/**"]
+ *       icon: .github/daisytracker/icons/playout.png   # repo path or https URL
+ *       color: "#3b82f6"                               # optional accent for pushes and merges
+ *   housekeeping: ["**\/*.baseline.json"]   # collapsed into "+N housekeeping files"
+ *   tests: ["e2e/**"]                       # listed under Tests, on top of the built-in rules
+ */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parse } from "yaml";
+import type { MessageFile } from "./components";
+import { globMatches } from "./filter";
+import type { GitHubClient } from "./github-api";
+import { classifyPath } from "./languages";
+import { warn } from "./log";
+
+export interface Area {
+  color?: number;
+  icon?: string;
+  name: string;
+  paths: string[];
+}
+
+export interface RepoConfig {
+  areas: Area[];
+  default?: Omit<Area, "paths">;
+  housekeeping: string[];
+  tests: string[];
+}
+
+export interface CardIcon {
+  description: string;
+  /** Uploaded alongside the message when the icon lives in the repository. */
+  file?: MessageFile;
+  url: string;
+}
+
+/** Reads repository files, from the GitHub API in the Action or from disk in the local CLI. */
+export interface RepoFiles {
+  read(path: string): Promise<Uint8Array | undefined>;
+}
+
+export const EMPTY_CONFIG: RepoConfig = { areas: [], housekeeping: [], tests: [] };
+const MAX_ICON_BYTES = 512 * 1024;
+const MIN_AREA_SHARE = 0.25;
+const ICON_TYPES: Record<string, string> = {
+  gif: "image/gif",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+};
+
+const TEST_PATTERNS = [
+  /(^|\/)(tests?|__tests__|specs?|e2e|integration-tests)\//i,
+  /\.(test|spec|e2e)\.[a-z0-9]+$/i,
+  /_(test|spec)\.(go|py|rs|rb|exs?|dart)$/i,
+  /(^|\/)test_[^/]+\.py$/i,
+  /(Test|Tests|Spec|IT)\.(kt|java|cs|scala|groovy|swift)$/,
+];
+
+export function githubRepoFiles(client: GitHubClient, ref: string): RepoFiles {
+  return { read: (path) => client.rawFile(path, ref) };
+}
+
+export function localRepoFiles(root: string): RepoFiles {
+  return {
+    async read(path) {
+      try {
+        return new Uint8Array(await readFile(join(root, path)));
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}
+
+/** Loads and validates the config; a missing file is fine, a broken one warns and is ignored. */
+export async function loadRepoConfig(files: RepoFiles, path: string): Promise<RepoConfig> {
+  let raw: Uint8Array | undefined;
+  try {
+    raw = await files.read(path);
+  } catch (error) {
+    warn(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    return EMPTY_CONFIG;
+  }
+  if (!raw) {
+    return EMPTY_CONFIG;
+  }
+
+  try {
+    return parseRepoConfig(parse(new TextDecoder().decode(raw)));
+  } catch (error) {
+    warn(`Ignoring ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    return EMPTY_CONFIG;
+  }
+}
+
+export function parseRepoConfig(value: unknown): RepoConfig {
+  if (value === null || value === undefined) {
+    return EMPTY_CONFIG;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("the file must be a mapping with areas, default, housekeeping or tests.");
+  }
+  const record = value as Record<string, unknown>;
+
+  const areas = list(record.areas, "areas").map((entry, index) => {
+    const area = asRecord(entry, `areas[${index}]`);
+    const paths = stringList(area.paths, `areas[${index}].paths`);
+    if (paths.length === 0) throw new Error(`areas[${index}].paths needs at least one glob.`);
+    return { ...identity(area, `areas[${index}]`), paths };
+  });
+
+  return {
+    areas,
+    default:
+      record.default === undefined
+        ? undefined
+        : identity(asRecord(record.default, "default"), "default"),
+    housekeeping: stringList(record.housekeeping, "housekeeping"),
+    tests: stringList(record.tests, "tests"),
+  };
+}
+
+/**
+ * The area that owns most of the changed lines, ignoring housekeeping files. It must own at
+ * least a quarter of them, so a big change outside every area falls back to the default.
+ */
+export function areaFor(
+  config: RepoConfig,
+  files: Array<{ changes?: number; path: string }>,
+): Area | undefined {
+  const weights = new Map<Area, number>();
+  let total = 0;
+  for (const file of files) {
+    if (isHousekeeping(config, file.path)) continue;
+    total += Math.max(1, file.changes ?? 1);
+    const area = config.areas.find((candidate) =>
+      candidate.paths.some((pattern) => globMatches(pattern, file.path)),
+    );
+    if (area) {
+      weights.set(area, (weights.get(area) ?? 0) + Math.max(1, file.changes ?? 1));
+    }
+  }
+  let best: Area | undefined;
+  let bestWeight = 0;
+  for (const [area, weight] of weights) {
+    if (weight > bestWeight) {
+      best = area;
+      bestWeight = weight;
+    }
+  }
+  return bestWeight >= total * MIN_AREA_SHARE ? best : undefined;
+}
+
+/** Lockfiles, generated and vendored files, plus the repository's own housekeeping globs. */
+export function isHousekeeping(config: RepoConfig, path: string): boolean {
+  if (config.housekeeping.some((pattern) => globMatches(pattern, path))) return true;
+  const kind = classifyPath(path);
+  return kind === "generated" || kind === "vendored";
+}
+
+export function isTestPath(config: RepoConfig, path: string): boolean {
+  return (
+    TEST_PATTERNS.some((pattern) => pattern.test(path)) ||
+    config.tests.some((pattern) => globMatches(pattern, path))
+  );
+}
+
+/** Turns an area's icon setting into a thumbnail: https URLs as-is, repo paths as attachments. */
+export async function resolveIcon(
+  identityValue: Omit<Area, "paths"> | undefined,
+  files: RepoFiles,
+): Promise<CardIcon | undefined> {
+  const icon = identityValue?.icon;
+  if (!icon || !identityValue) return undefined;
+  if (/^https:\/\//i.test(icon)) {
+    return { description: identityValue.name, url: icon };
+  }
+
+  const extension = icon.split(".").pop()?.toLowerCase() ?? "";
+  const contentType = ICON_TYPES[extension];
+  if (!contentType) {
+    warn(`Icon ${icon} must be a png, jpg, gif or webp file.`);
+    return undefined;
+  }
+
+  try {
+    const data = await files.read(icon.replace(/^\.?\//, ""));
+    if (!data) {
+      warn(`Icon ${icon} was not found in the repository.`);
+      return undefined;
+    }
+    if (data.length > MAX_ICON_BYTES) {
+      warn(`Icon ${icon} is larger than 512 KB; skipped.`);
+      return undefined;
+    }
+    const name = `area-${slug(identityValue.name)}.${extension}`;
+    return {
+      description: identityValue.name,
+      file: { contentType, data, name },
+      url: `attachment://${name}`,
+    };
+  } catch (error) {
+    warn(`Could not load icon ${icon}: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
+function identity(record: Record<string, unknown>, where: string): Omit<Area, "paths"> {
+  if (typeof record.name !== "string" || !record.name.trim()) {
+    throw new Error(`${where}.name is required.`);
+  }
+  const color = record.color === undefined ? undefined : parseColor(record.color, `${where}.color`);
+  if (record.icon !== undefined && typeof record.icon !== "string") {
+    throw new Error(`${where}.icon must be a path or https URL.`);
+  }
+  return {
+    name: record.name.trim(),
+    ...(typeof record.icon === "string" ? { icon: record.icon } : {}),
+    ...(color === undefined ? {} : { color }),
+  };
+}
+
+function parseColor(value: unknown, where: string): number {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff) {
+    return value;
+  }
+  if (typeof value === "string" && /^#?[0-9a-f]{6}$/i.test(value)) {
+    return Number.parseInt(value.replace("#", ""), 16);
+  }
+  throw new Error(`${where} must be a colour like "#8957e5".`);
+}
+
+function list(value: unknown, where: string): unknown[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`${where} must be a list.`);
+  return value;
+}
+
+function stringList(value: unknown, where: string): string[] {
+  const items = typeof value === "string" ? [value] : list(value, where);
+  return items.map((item) => {
+    if (typeof item !== "string" || !item.trim()) throw new Error(`${where} must list globs.`);
+    return item.trim();
+  });
+}
+
+function asRecord(value: unknown, where: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${where} must be a mapping.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function slug(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "icon"
+  );
+}

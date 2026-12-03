@@ -1,10 +1,11 @@
-import type { APIEmbed } from "discord-api-types/v10";
-
 export type DependencyUpdateMode = "silent" | "compact" | "full";
 export type RefType = "branch" | "tag" | "unknown";
 
 export interface ActionConfig {
   avatarUrl: string;
+  /** Repository path of the optional `.github/daisytracker.yml`. */
+  configFile: string;
+  /** Fixed accent colour; undefined means "by meaning" (language colour for pushes). */
   color?: number;
   dependencyUpdates: DependencyUpdateMode;
   discordWebhookUrl: string;
@@ -41,7 +42,6 @@ export interface NormalizedRepository {
 export interface CommitFileGroups {
   added: string[];
   modified: string[];
-  renamed?: string[];
   removed: string[];
 }
 
@@ -87,33 +87,33 @@ export interface CommitStats {
   total: number;
 }
 
-export interface CommitDetails extends CommitFileGroups {
-  id: string;
-  stats?: CommitStats;
+export type FileStatus = "added" | "modified" | "renamed" | "removed";
+
+export interface ChangedFile {
+  additions?: number;
+  deletions?: number;
+  path: string;
+  previousPath?: string;
+  status: FileStatus;
 }
 
 export interface PushEnrichment {
-  commitDetails: CommitDetails[];
-  enrichmentNotes: string[];
-  fileDetailsUnavailable?: boolean;
+  /** Net changes for the whole push, newest status per path. */
+  files: ChangedFile[];
   fileCount: number;
   fileCountCapped: boolean;
-  fileGroups: Required<CommitFileGroups>;
+  fileDetailsUnavailable?: boolean;
+  notes: string[];
+  /** First line of extensionless files that start with `#!`, keyed by path. */
+  shebangs: Record<string, string>;
   stats?: CommitStats;
 }
+
+export type LanguageType = "data" | "markup" | "programming" | "prose";
 
 export interface LanguageInfo {
   color: number;
   icon?: string;
   name: string;
-}
-
-export interface DiscordWebhookPayload {
-  allowed_mentions?: {
-    parse: Array<"users" | "roles" | "everyone">;
-  };
-  avatar_url?: string;
-  embeds: APIEmbed[];
-  thread_name?: string;
-  username?: string;
+  type: LanguageType;
 }

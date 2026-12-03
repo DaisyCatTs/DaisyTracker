@@ -1,6 +1,7 @@
 # DaisyTracker
 
-DaisyTracker is a minimal GitHub Action that sends polished push summaries to Discord.
+DaisyTracker is a GitHub Action that sends polished Discord Components V2 cards for pushes,
+merges, pull requests, reviews, releases, failed runs and issues.
 It is built for the normal workflow: add one Discord webhook secret, add one Action
 step, and get useful commit updates without Renovate or Dependabot spam.
 
@@ -118,69 +119,138 @@ file and language details as `Unavailable` instead of showing misleading zero co
 
 ## What It Sends
 
-DaisyTracker sends a compact Discord dashboard for push events:
+DaisyTracker posts one Discord **Components V2** card per event (no legacy embeds). Every
+card has the same shape, so a channel reads like a product feed:
 
-- repository and branch
-- branch and tag creation/deletion summaries
-- force-push notes
-- commit count and recent commit links
-- changed file count
-- line-change stats when GitHub API access allows it
-- dominant changed language
-- added, modified, renamed, and removed file sections
-- link to the compare view and workflow run
+- a small label (`Evvect Playout · Feature · deploy`), then the title in plain words:
+  `🔀 Merged #419 · Station-tune sets one Broadcast station's buffer settings`
+- what it means: the first paragraph of the pull request (or commit body), trimmed to
+  whole sentences
+- who, where and a live relative time, with the **product area's icon** as the thumbnail
+  (from your [repository config](#repository-config)), or the author's avatar
+- one facts line: `✅ 186 tests passed · +403 / −16 · 5 files · TypeScript, Shell`
+- real changes biggest first, tests listed apart, and lockfiles, generated files and your
+  own housekeeping globs folded into one line: `+2 housekeeping files: name-check.baseline.json …`
+- link buttons that each go somewhere different: pull request, compare, commit, run logs
 
-Discord limits are enforced before sending, including field length, field count, and
-the 6000 character total embed limit.
+| Event | Title | Colour |
+| --- | --- | --- |
+| Push | `✨ Commit subject (+2 more)`, emoji by commit type | blue |
+| Merge (merge or squash commit) | `🔀 Merged #12 · PR title` | purple |
+| Force push / new tag / new branch | `⚠️ Force-pushed main` / `🏷️ Tagged v1.0` / `🌱 New branch` | amber / green / blue |
+| Branch or tag deleted | `🗑️ Deleted branch x` | orange |
+| Pull request opened, draft, ready, closed | `🆕 Opened #12 · …`, `📝 Draft`, `👀 Ready for review`, `✖️ Closed` | green / indigo / green / orange |
+| Review | `✅ Approved #12 · …`, `✋ Changes requested on #12 · …` | teal / amber |
+| Release published | `🚀 Release name`, with the top highlights | green or your brand colour |
+| Workflow run failed | `❌ Workflow failed`, with the commit it ran on | red |
+| Issue opened, reopened, closed | `📌 New issue #5 · …`, `✔️ Closed issue`, `✖️ Closed as not planned` | gold / purple / orange |
+| Dependency bot (compact mode) | `📦 Dependency update on branch` | violet |
 
-## Release Scope
+Noise stays out: comment-only reviews, PR pushes (`synchronize`), labels, successful or
+cancelled runs and merged-PR events (the push to the base branch already reports them)
+are skipped. Commit text is markdown-escaped and `@everyone`/`@here` are defused.
 
-DaisyTracker v2 is intentionally focused on push notifications. Pull request, release,
-star, and issue notifications are out of scope for v2 so the push path can stay fast,
-predictable, and easy to trust. Unsupported events are skipped successfully.
+Every Discord limit is enforced before anything is sent: 4000 text characters and 40
+components per message, 1-5 buttons per row, valid link URLs. Long lists continue in
+follow-up cards (up to `max-messages`) instead of being cut off.
+
+## Repository Config
+
+An optional `.github/daisytracker.yml` (path set by `config-file`) is read from the
+repository at the reported commit, so private repositories need no extra secret:
+
+```yaml
+default:                      # name and icon for cards that touch no listed area
+  name: Evvect Media
+  icon: .github/daisytracker/icons/evvect.png
+areas:                        # the area with most changed lines gives the card its icon
+  - name: Evvect Playout
+    paths: ["apps/playout/**"]
+    icon: .github/daisytracker/icons/playout.png   # repo path (uploaded) or https URL
+    color: "#3b82f6"                               # optional accent for pushes and merges
+housekeeping: ["**/*.baseline.json"]               # folded into "+N housekeeping files"
+tests: ["e2e/**"]                                  # extra test paths
+```
+
+An area must own at least a quarter of the changed lines, otherwise the card uses
+`default`. Icons may be PNG, JPG, GIF or WebP up to 512 KB. A missing file is fine; a
+broken one is reported as a warning and ignored.
+
+## Events
+
+The workflow's `on:` block decides what arrives. A setup that keeps runs low:
+
+```yaml
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, ready_for_review, closed]
+  pull_request_review:
+    types: [submitted]
+  release:
+    types: [published]
+  issues:
+    types: [opened, closed]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+```
+
+`pull-requests: read` lets the PR cards list files and the merge card read the PR's
+title and body.
+
+## Delivery
+
+- Webhooks are called with `wait=true&with_components=true`, so a plain channel webhook
+  can send Components V2 and DaisyTracker logs the id of every message Discord accepted.
+- Rate limits are honoured: a 429 waits exactly `retry_after`, and an empty bucket
+  (`X-RateLimit-Remaining: 0`) is waited out before the next message instead of
+  triggering a 429 at all.
+- 5xx responses and network errors are retried with backoff and jitter; 4xx validation
+  errors are never retried. Errors never contain the webhook token or the GitHub token.
+- When `thread-name` creates a forum thread, follow-up cards go into that same thread
+  instead of each opening a new one.
+- GitHub API calls retry 5xx responses and short rate-limit waits, and fall back from
+  the compare API to per-commit details to the webhook payload, noting what was skipped.
 
 ## Example Output
 
-Local preview renders the same JSON payload shape that the Action sends to Discord:
+`bun run preview` prints exactly what the Action sends, and `--send` posts it to a test
+webhook. Pass `--event pull_request` (or another event) for other fixtures and `--root <checkout>`
+to use a local repository config and icons.
 
-```json
-[
-  {
-    "allowed_mentions": { "parse": [] },
-    "embeds": [
-      {
-        "title": "Push delivered",
-        "description": "**1** commit landed in DaisyCatTs/DaisyTracker on `branch:master`.",
-        "fields": [
-          { "name": "Repository", "value": "DaisyCatTs/DaisyTracker", "inline": true },
-          { "name": "Ref", "value": "`branch:master`", "inline": true },
-          { "name": "Commits", "value": "1", "inline": true },
-          { "name": "Files", "value": "3", "inline": true },
-          { "name": "Lines", "value": "+120 / -20 (140)", "inline": true },
-          { "name": "Language", "value": "TypeScript", "inline": true }
-        ]
-      }
-    ]
-  }
-]
+## Language Detection
+
+Detection is built from the vendored [GitHub Linguist](https://github.com/github-linguist/linguist)
+data (v9.7.0, MIT) and follows the same rules as GitHub's language bar:
+
+- **File names first** (`Dockerfile`, `Makefile`, `CMakeLists.txt`, `Cargo.lock`, ...),
+  then the **longest extension** (`.d.ts`, `.gradle.kts`), then the **shebang** of
+  extensionless scripts (`#!/usr/bin/env bash`, `node`, `deno`, `pwsh`, `python3.12`).
+  DaisyTracker reads only the first 256 bytes of at most 5 such files.
+- **Ambiguous extensions are resolved, not guessed:** `.rs` is Rust (not RenderScript or
+  XML), `.sql` is SQL, and a `.h` file is C++ next to `.cpp` files and C next to `.c`
+  files.
+- **Weighted by changed lines**, not file count, whenever GitHub reports line stats.
+- **Noise is excluded:** vendored code (`node_modules/`, `dist/`, Linguist's vendor list),
+  generated files (lockfiles, `*.min.js`, source maps, `*.pb.go`, snapshots, `target/`),
+  documentation (`docs/`, `README`, `CHANGELOG`) and data or prose formats (JSON, YAML,
+  Markdown) only count when nothing else changed.
+- TSX and JSX count as TypeScript and JavaScript, like GitHub does.
+
+The detected languages appear as one small item on the facts line (`TypeScript, Shell`);
+card colours follow the meaning of the event, not the language.
+
+Regenerate the data after updating `vendor/github-linguist`:
+
+```bash
+bun run languages:generate
 ```
-
-## Language Detection And Icons
-
-DaisyTracker detects the dominant changed language from GitHub Linguist-style file
-extensions and common filenames. Supported detection includes TypeScript, JavaScript,
-Python, Java, C#, C++, Go, Rust, Ruby, PHP, HTML, CSS, Markdown, Swift, Kotlin, Lua,
-Shell, Dockerfile, YAML, JSON, Terraform, Svelte, Vue, Astro, Elixir, Erlang,
-Haskell, Julia, Nix, PowerShell, SQL, Zig, and more.
-
-The embed color follows the detected language when `color` is `auto`. Local PNG icons
-are included for the languages that have curated assets in `assets/languages`. If a
-detected language does not have a curated icon, DaisyTracker still uses the language
-color and falls back to the repository avatar instead of sending a broken image.
-
-Language data is generated from the vendored GitHub Linguist language map. The curated
-icon list is intentionally smaller than the detection list, and new icon files should
-document their source and license before release.
 
 ## Dependency Update Noise
 
@@ -229,8 +299,8 @@ if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
 | --- | --- | --- |
 | `discord-webhook-url` | `DISCORD_WEBHOOK_URL` env | Discord webhook URL. Recommended value is `${{ secrets.DISCORD_WEBHOOK_URL }}`. |
 | `github-token` | `${{ github.token }}` | Token for private repository file, language, rename, and line-change enrichment. |
-| `title` | event-specific title | Custom embed title. |
-| `color` | `auto` | Embed color as `auto`, `#rrggbb`, `0xrrggbb`, or decimal. `auto` uses the dominant changed language. |
+| `title` | event-specific title | Custom card heading. |
+| `color` | `auto` | Card accent colour as `auto`, `#rrggbb`, `0xrrggbb`, or decimal. `auto` colours by meaning: the dominant language, amber for force pushes, red for deletions. |
 | `username` | webhook default | Discord webhook username override. Omit to use the webhook's configured Discord name. |
 | `avatar-url` | webhook default | Discord webhook avatar URL override. Omit to use the webhook's configured Discord avatar. |
 | `thread-id` | empty | Existing Discord thread ID to send into. |
@@ -243,7 +313,8 @@ if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
 | `max-commits` | `10` | Maximum recent commits shown. |
 | `max-files-per-section` | `10` | Maximum files shown in each added, modified, renamed, and removed section. |
 | `max-messages` | `5` | Maximum Discord webhook messages sent for one push before truncating output. |
-| `send-on-events` | `push` | Comma-separated event names. Only `push` is currently sent. |
+| `send-on-events` | all supported | Comma-separated events to report: `push`, `pull_request`, `pull_request_review`, `release`, `workflow_run`, `issues`. The workflow `on:` block decides which events arrive. |
+| `config-file` | `.github/daisytracker.yml` | Repository config with areas (icon and name per path), housekeeping and test globs. See [Repository config](#repository-config). |
 
 ## GitHub Token
 
@@ -314,7 +385,7 @@ bun run check
 bun run build
 ```
 
-Preview an embed payload from a fixture:
+Preview a payload from a fixture, or post it to a test webhook:
 
 ```bash
 bun run preview tests/fixtures/push.single.json
@@ -333,13 +404,13 @@ GitHub Action is the generated `dist/index.js` bundle.
 
 Set the `discord-webhook-url` input or the `DISCORD_WEBHOOK_URL` environment variable.
 
-`Discord webhook request failed with 400`
+`Discord rejected the message with 400`
 
-The webhook URL is valid, but Discord rejected the payload. Open an issue with the
-workflow event shape if this happens; DaisyTracker validates known embed limits before
-sending.
+The webhook URL is valid, but Discord rejected the payload. DaisyTracker validates every
+Components V2 limit before sending, so please open an issue with the push that caused it.
+The error includes Discord's explanation (never the webhook token).
 
-`Discord webhook request failed with 429`
+`Discord rejected the message with 429`
 
 Discord rate-limited the webhook. DaisyTracker retries 429 responses automatically, but
 very busy repositories may still need fewer notification triggers.

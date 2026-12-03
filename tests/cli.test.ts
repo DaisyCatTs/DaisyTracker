@@ -18,6 +18,7 @@ describe("local preview CLI", () => {
     const payloads = JSON.parse(stdout);
     expect(Array.isArray(payloads)).toBe(true);
     expect(payloads[0].allowed_mentions).toEqual({ parse: [] });
-    expect(payloads[0].embeds[0].title).toBe("Push delivered");
+    expect(payloads[0].flags).toBe(32768);
+    expect(payloads[0].components[0].type).toBe(17);
   });
 });

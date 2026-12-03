@@ -1,5 +1,5 @@
 name: "DaisyTracker"
-description: "Send polished GitHub push summaries to Discord with dependency-bot noise control."
+description: "Polished Discord Components V2 push summaries with accurate language detection and bot-noise control."
 author: "DaisyCat"
 
 inputs:
@@ -11,10 +11,10 @@ inputs:
     required: false
     default: ${{ github.token }}
   title:
-    description: "Optional Discord embed title."
+    description: "Optional card heading. Defaults to an event-specific title."
     required: false
   color:
-    description: "Embed color as auto, a hex string such as #1abc9c, 0x1abc9c, or a decimal Discord color."
+    description: "Card accent colour as auto (by meaning: language, force push, deletion), a hex string such as #1abc9c, 0x1abc9c, or a decimal Discord colour."
     required: false
     default: "auto"
   username:
@@ -50,21 +50,25 @@ inputs:
     required: false
     default: "renovate/**,dependabot/**"
   max-commits:
-    description: "Maximum commits to show in the Discord embed."
+    description: "Maximum commits to show in the Discord card."
     required: false
     default: "10"
   max-files-per-section:
-    description: "Maximum files to show in each added, modified, renamed, and removed section."
+    description: "Maximum changed files listed on a card (tests get half as many); the rest is counted."
     required: false
-    default: "10"
+    default: "6"
   max-messages:
-    description: "Maximum Discord webhook messages to send for one push before truncating output."
+    description: "Maximum Discord messages to send for one push; long file lists continue in follow-up cards up to this many."
     required: false
     default: "5"
   send-on-events:
-    description: "Comma-separated GitHub event names to send. Currently push is supported."
+    description: "Comma-separated events to report: push, pull_request, pull_request_review, release, workflow_run, issues. The workflow on: block decides which arrive."
     required: false
-    default: "push"
+    default: "push,pull_request,pull_request_review,release,workflow_run,issues"
+  config-file:
+    description: "Repository path of the optional config with areas (icons per path), housekeeping and test globs."
+    required: false
+    default: ".github/daisytracker.yml"
 
 runs:
   using: "node24"
