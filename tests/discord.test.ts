@@ -272,17 +272,18 @@ describe("sender avatar check", () => {
     const [ok] = await sendDiscordMessages(WEBHOOK_URL, [message], { fetch: fetched.fetch });
     expect(ok?.avatarFetched).toBe(true);
 
-    // Dropped twice: replaced once, then kept with the warning flag.
+    // Dropped twice: replaced once, then posted as the webhook itself (no name or avatar).
     const dropped = recorder([() => jsonResponse({ author: { avatar: null }, id: "2" })]);
-    const [bad] = await sendDiscordMessages(WEBHOOK_URL, [message], {
-      fetch: dropped.fetch,
-      sleep: noSleep,
-    });
-    expect(bad?.avatarFetched).toBe(false);
-    expect(dropped.calls).toHaveLength(2);
-    expect(dropped.other.filter((call) => call.method === "DELETE")).toEqual([
-      { method: "DELETE", url: `${WEBHOOK_URL}/messages/2` },
-    ]);
+    const [bad] = await sendDiscordMessages(
+      WEBHOOK_URL,
+      [{ ...message, username: "Evvect Audio Processor" }],
+      { fetch: dropped.fetch, sleep: noSleep },
+    );
+    expect(bad?.fellBackToWebhook).toBe(true);
+    expect(dropped.calls).toHaveLength(3);
+    expect(dropped.calls[2]?.body.avatar_url).toBeUndefined();
+    expect(dropped.calls[2]?.body.username).toBeUndefined();
+    expect(dropped.other.filter((call) => call.method === "DELETE")).toHaveLength(2);
 
     const plain = recorder([() => jsonResponse({ author: { avatar: null }, id: "3" })]);
     const [none] = await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch: plain.fetch });

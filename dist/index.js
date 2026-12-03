@@ -12397,6 +12397,12 @@ async function sendDiscordMessages(webhookUrl, messages, options = {}) {
         await sleep(AVATAR_RETRY_DELAY_MS);
         await warmAvatar(fetchImpl, body.avatar_url);
         result = await sendWithRetry(webhookUrl, body, { ...options, sleep, threadId });
+        if (result.message.avatarFetched === false && result.message.id) {
+          await deleteMessage(fetchImpl, webhookUrl, result.message.id, threadId);
+          const plain = { ...body, avatar_url: void 0, username: void 0 };
+          result = await sendWithRetry(webhookUrl, plain, { ...options, sleep, threadId });
+          result.message.fellBackToWebhook = true;
+        }
       }
     } catch (error2) {
       throw withDelivered(error2, delivered);
@@ -12776,9 +12782,13 @@ async function run(env = process.env, fetchImpl = globalThis.fetch) {
       info(
         `Discord accepted message ${message2.id ?? "(no id)"}: Components V2, ${message2.components} components.`
       );
-      if (message2.avatarFetched === false) {
+      if (message2.fellBackToWebhook) {
         warn(
-          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url}; the message shows the default avatar. Host the icon where Discord can fetch it quickly (jsDelivr works; raw.githubusercontent.com does not).`
+          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url} twice, so the card was posted as the webhook itself (its own name and avatar).`
+        );
+      } else if (message2.avatarFetched === false) {
+        warn(
+          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url}; the message shows the default avatar.`
         );
       } else if (message2.avatarFetched) {
         info(`Sender avatar fetched by Discord: ${messages[index]?.avatar_url}`);

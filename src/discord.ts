@@ -17,6 +17,8 @@ export interface DeliveredMessage {
    */
   avatarFetched?: boolean;
   channelId?: string;
+  /** Discord dropped the sender avatar twice, so the card went out as the webhook itself. */
+  fellBackToWebhook?: boolean;
   components: number;
   flags?: number;
   id?: string;
@@ -73,6 +75,15 @@ export async function sendDiscordMessages(
         await sleep(AVATAR_RETRY_DELAY_MS);
         await warmAvatar(fetchImpl, body.avatar_url);
         result = await sendWithRetry(webhookUrl, body, { ...options, sleep, threadId });
+
+        // Still the grey default avatar: a product name on a broken avatar looks worse than the
+        // webhook's own name and avatar, so post as the webhook instead.
+        if (result.message.avatarFetched === false && result.message.id) {
+          await deleteMessage(fetchImpl, webhookUrl, result.message.id, threadId);
+          const plain = { ...body, avatar_url: undefined, username: undefined };
+          result = await sendWithRetry(webhookUrl, plain, { ...options, sleep, threadId });
+          result.message.fellBackToWebhook = true;
+        }
       }
     } catch (error) {
       throw withDelivered(error, delivered);

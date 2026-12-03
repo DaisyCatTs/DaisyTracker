@@ -101,9 +101,13 @@ export async function run(
       info(
         `Discord accepted message ${message.id ?? "(no id)"}: Components V2, ${message.components} components.`,
       );
-      if (message.avatarFetched === false) {
+      if (message.fellBackToWebhook) {
         warn(
-          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url}; the message shows the default avatar. Host the icon where Discord can fetch it quickly (jsDelivr works; raw.githubusercontent.com does not).`,
+          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url} twice, so the card was posted as the webhook itself (its own name and avatar).`,
+        );
+      } else if (message.avatarFetched === false) {
+        warn(
+          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url}; the message shows the default avatar.`,
         );
       } else if (message.avatarFetched) {
         info(`Sender avatar fetched by Discord: ${messages[index]?.avatar_url}`);
