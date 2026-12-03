@@ -1,26 +1,133 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+/**
+ * Generates src/language-data.ts from the vendored GitHub Linguist data.
+ *
+ * Linguist lets several languages claim one extension (".rs" is Rust, RenderScript and XML).
+ * A naive "last one wins" map turns every Rust file into XML, so ambiguous extensions keep
+ * their full candidate list here, ordered by how likely each language is. The runtime then
+ * resolves them from the other files in the same push (a ".h" next to ".cpp" files is C++).
+ *
+ * Usage: bun scripts/update-language-data.ts [--check]
+ */
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+type LanguageType = "data" | "markup" | "programming" | "prose";
+
 interface LinguistLanguage {
-  color?: number;
-  extensions: string[];
-  filenames: string[];
+  color?: string;
+  extensions?: string[];
+  filenames?: string[];
   group?: string;
-  name: string;
+  interpreters?: string[];
+  type?: LanguageType;
 }
 
-interface GeneratedLanguage {
+interface OutputLanguage {
   color: number;
   icon?: string;
   name: string;
+  type: LanguageType;
 }
 
-const DEFAULT_COLOR = 0x5865f2;
 const ROOT = join(import.meta.dir, "..");
-const LINGUIST_DATA_PATH = join(ROOT, "vendor", "github-linguist", "languages.yml");
+const LINGUIST_DIR = join(ROOT, "vendor", "github-linguist");
 const ASSET_DIR = join(ROOT, "assets", "languages");
 const OUTPUT_PATH = join(ROOT, "src", "language-data.ts");
 
+/** Neutral Discord blurple for languages Linguist gives no colour. */
+const DEFAULT_COLOR = 0x5865f2;
+
+/**
+ * Most-used languages first. Breaks ties when several languages claim an extension or an
+ * interpreter and none of them lists it as its primary extension.
+ */
+const POPULARITY = [
+  "TypeScript",
+  "JavaScript",
+  "Python",
+  "Java",
+  "C#",
+  "C++",
+  "C",
+  "Go",
+  "Rust",
+  "Kotlin",
+  "PHP",
+  "Ruby",
+  "Swift",
+  "Dart",
+  "Lua",
+  "Shell",
+  "PowerShell",
+  "HTML",
+  "CSS",
+  "SCSS",
+  "Vue",
+  "Svelte",
+  "Astro",
+  "SQL",
+  "Markdown",
+  "JSON",
+  "YAML",
+  "TOML",
+  "XML",
+  "Dockerfile",
+  "Makefile",
+  "CMake",
+  "Objective-C",
+  "Scala",
+  "Groovy",
+  "Perl",
+  "R",
+  "Haskell",
+  "Elixir",
+  "Erlang",
+  "Clojure",
+  "F#",
+  "Zig",
+  "Nim",
+  "OCaml",
+  "Julia",
+  "MATLAB",
+  "Assembly",
+  "Batchfile",
+  "HCL",
+  "GLSL",
+  "HLSL",
+  "Verilog",
+  "SystemVerilog",
+  "VHDL",
+  "Fortran",
+  "Pascal",
+  "Visual Basic .NET",
+  "Solidity",
+  "GraphQL",
+  "Protocol Buffer",
+  "Nix",
+  "Starlark",
+  "Less",
+  "Sass",
+  "MDX",
+  "reStructuredText",
+  "AsciiDoc",
+  "Text",
+  "INI",
+] as const;
+
+/** Defaults Linguist can only settle by reading file contents. */
+const DEFAULT_FOR_EXTENSION: Record<string, string> = {
+  h: "C",
+  inc: "PHP",
+  sql: "SQL",
+};
+
+/** Interpreters several languages claim (Linguist lists `node` under TypeScript too). */
+const DEFAULT_FOR_INTERPRETER: Record<string, string> = {
+  node: "JavaScript",
+  nodejs: "JavaScript",
+};
+
+/** DaisyTracker's own icons (assets/languages/*.png), keyed by Linguist name. */
 const ICON_BY_LANGUAGE: Record<string, string> = {
   "C#": "csharp",
   "C++": "cpp",
@@ -40,223 +147,202 @@ const ICON_BY_LANGUAGE: Record<string, string> = {
   TypeScript: "typescript",
 };
 
-const EXTENSION_OVERRIDES: Record<string, GeneratedLanguage> = {
-  cs: { color: 0x178600, icon: "csharp", name: "C#" },
-  cts: { color: 0x3178c6, icon: "typescript", name: "TypeScript" },
-  fs: { color: 0xb845fc, name: "F#" },
-  h: { color: 0xa8b9cc, name: "C/C++ Header" },
-  json: { color: 0x292929, name: "JSON" },
-  json5: { color: 0x267cb9, name: "JSON5" },
-  jsonc: { color: 0x292929, name: "JSON" },
-  m: { color: 0x438eff, name: "Objective-C" },
-  mts: { color: 0x3178c6, icon: "typescript", name: "TypeScript" },
-  pl: { color: 0x0298c3, name: "Perl" },
-  r: { color: 0x198ce7, name: "R" },
-  tf: { color: 0x844fba, name: "Terraform" },
-  tftpl: { color: 0x844fba, name: "Terraform" },
-  tfvars: { color: 0x844fba, name: "Terraform" },
-  ts: { color: 0x3178c6, icon: "typescript", name: "TypeScript" },
-  tsx: { color: 0x3178c6, icon: "typescript", name: "TypeScript" },
-  yaml: { color: 0xcb171e, name: "YAML" },
-  yml: { color: 0xcb171e, name: "YAML" },
-};
-
-const FILENAME_OVERRIDES: Record<string, GeneratedLanguage> = {
-  "bun.lock": { color: 0xf9f1e1, name: "Bun" },
-  "cargo.lock": { color: 0xdea584, icon: "rust", name: "Rust" },
-  "cargo.toml": { color: 0xdea584, icon: "rust", name: "Rust" },
-  "composer.json": { color: 0x4f5d95, icon: "php", name: "PHP" },
-  "go.mod": { color: 0x00add8, icon: "go", name: "Go" },
-  "go.sum": { color: 0x00add8, icon: "go", name: "Go" },
-  "package-lock.json": { color: 0xf1e05a, icon: "javascript", name: "JavaScript" },
-  "package.json": { color: 0xf1e05a, icon: "javascript", name: "JavaScript" },
-  "pom.xml": { color: 0xb07219, icon: "java", name: "Java" },
-  "pyproject.toml": { color: 0x3572a5, icon: "python", name: "Python" },
-  "requirements.txt": { color: 0x3572a5, icon: "python", name: "Python" },
-  "tsconfig.json": { color: 0x3178c6, icon: "typescript", name: "TypeScript" },
-};
-
 const checkOnly = process.argv.includes("--check");
-const languages = parseLinguistLanguages(await readFile(LINGUIST_DATA_PATH, "utf8"));
-const iconNames = await existingIconNames();
-const source = generateSource(languages, iconNames);
+const source = await generate();
 
 if (checkOnly) {
-  const current = await readFile(OUTPUT_PATH, "utf8");
-  if (current !== source) {
+  const current = await Bun.file(OUTPUT_PATH).text();
+  if (current.replace(/\r\n/g, "\n") !== source) {
     console.error("src/language-data.ts is out of date. Run bun run languages:generate.");
     process.exit(1);
   }
+  console.log("src/language-data.ts is up to date.");
 } else {
-  await writeFile(OUTPUT_PATH, source, "utf8");
+  await Bun.write(OUTPUT_PATH, source);
+  console.log(`Wrote ${OUTPUT_PATH}.`);
 }
 
-function parseLinguistLanguages(source: string): LinguistLanguage[] {
-  const languages: LinguistLanguage[] = [];
-  let current: LinguistLanguage | undefined;
-  let activeList: "extensions" | "filenames" | undefined;
+async function generate(): Promise<string> {
+  const linguist = (await readYaml("languages.yml")) as Record<string, LinguistLanguage>;
+  const vendorPatterns = (await readYaml("vendor.yml")) as string[];
+  const documentationPatterns = (await readYaml("documentation.yml")) as string[];
+  const icons = await iconNames();
 
-  for (const line of source.split(/\r?\n/)) {
-    if (!line.trim() || line.trim().startsWith("#") || line.trim() === "---") {
-      continue;
+  // Group members (TSX, JSX) report as their parent, like GitHub's language bar.
+  const displayName = (name: string) => linguist[name]?.group ?? name;
+  const outputLanguages: OutputLanguage[] = [];
+  const indexByName = new Map<string, number>();
+  const languageIndex = (name: string): number => {
+    const display = displayName(name);
+    const existing = indexByName.get(display);
+    if (existing !== undefined) {
+      return existing;
     }
 
-    const languageMatch = line.match(/^([^ ].*):$/);
-    if (languageMatch?.[1]) {
-      current = {
-        extensions: [],
-        filenames: [],
-        name: unquote(languageMatch[1]),
-      };
-      languages.push(current);
-      activeList = undefined;
-      continue;
-    }
+    const definition = linguist[display] ?? linguist[name] ?? {};
+    const icon = ICON_BY_LANGUAGE[display];
+    const output: OutputLanguage = {
+      color: parseColor(definition.color) ?? parseColor(linguist[name]?.color) ?? DEFAULT_COLOR,
+      name: display,
+      type: definition.type ?? "programming",
+      ...(icon && icons.has(icon) ? { icon } : {}),
+    };
+    outputLanguages.push(output);
+    indexByName.set(display, outputLanguages.length - 1);
+    return outputLanguages.length - 1;
+  };
 
-    if (!current) {
-      continue;
-    }
+  const extensionClaims = new Map<string, Array<{ name: string; primary: boolean }>>();
+  const filenameClaims = new Map<string, string[]>();
+  const interpreterClaims = new Map<string, string[]>();
 
-    const propertyMatch = line.match(/^ {2}([a-z_]+):\s*(.*)$/);
-    if (propertyMatch?.[1]) {
-      const property = propertyMatch[1];
-      const rawValue = propertyMatch[2] || "";
-      activeList = property === "extensions" || property === "filenames" ? property : undefined;
-
-      if (property === "color") {
-        current.color = parseColor(unquote(rawValue));
-      } else if (property === "group") {
-        current.group = unquote(rawValue);
-      }
-      continue;
-    }
-
-    const listMatch = line.match(/^ {2}-\s*(.+)$/);
-    if (listMatch?.[1] && activeList) {
-      current[activeList].push(unquote(listMatch[1]));
-    }
-  }
-
-  return languages;
-}
-
-async function existingIconNames(): Promise<Set<string>> {
-  const files = await readdir(ASSET_DIR);
-  return new Set(
-    files.filter((file) => file.endsWith(".png")).map((file) => file.replace(/\.png$/, "")),
-  );
-}
-
-function generateSource(languages: LinguistLanguage[], iconNames: Set<string>): string {
-  const colorByName = new Map<string, number>();
-  for (const language of languages) {
-    colorByName.set(language.name, language.color || DEFAULT_COLOR);
-  }
-
-  const byExtension: Record<string, GeneratedLanguage> = {};
-  const byFilename: Record<string, GeneratedLanguage> = {};
-
-  for (const language of languages) {
-    const info = toLanguageInfo(language, colorByName, iconNames);
-
-    for (const extension of language.extensions) {
+  for (const [name, language] of Object.entries(linguist)) {
+    (language.extensions ?? []).forEach((extension, position) => {
       const key = normalizeExtension(extension);
       if (key) {
-        byExtension[key] = info;
+        push(extensionClaims, key, { name, primary: position === 0 });
       }
+    });
+    for (const filename of language.filenames ?? []) {
+      push(filenameClaims, filename.toLowerCase(), name);
     }
-
-    for (const filename of language.filenames) {
-      const key = normalizeFilename(filename);
-      if (key) {
-        byFilename[key] = info;
-      }
+    for (const interpreter of language.interpreters ?? []) {
+      push(interpreterClaims, interpreter, name);
     }
   }
 
-  Object.assign(byExtension, EXTENSION_OVERRIDES);
-  Object.assign(byFilename, FILENAME_OVERRIDES);
+  const extensions: Record<string, number | number[]> = {};
+  for (const [extension, claims] of sortedEntries(extensionClaims)) {
+    const ranked = rankNames(
+      claims.map((claim) => claim.name),
+      (name) => claims.some((claim) => claim.name === name && claim.primary),
+      DEFAULT_FOR_EXTENSION[extension],
+      linguist,
+    );
+    extensions[extension] = compactIndexes(ranked.map(languageIndex));
+  }
+
+  const filenames: Record<string, number> = {};
+  for (const [filename, names] of sortedEntries(filenameClaims)) {
+    const [best] = rankNames(names, () => false, undefined, linguist);
+    if (best) {
+      filenames[filename] = languageIndex(best);
+    }
+  }
+
+  const interpreters: Record<string, number> = {};
+  for (const [interpreter, names] of sortedEntries(interpreterClaims)) {
+    const [best] = rankNames(names, () => false, DEFAULT_FOR_INTERPRETER[interpreter], linguist);
+    if (best) {
+      interpreters[interpreter] = languageIndex(best);
+    }
+  }
 
   return [
+    "// Generated by scripts/update-language-data.ts from vendor/github-linguist (MIT).",
+    "// Do not edit by hand: run `bun run languages:generate`.",
     'import type { LanguageInfo } from "./types";',
     "",
-    "// Generated from vendor/github-linguist/languages.yml by scripts/update-language-data.ts.",
-    "export const LANGUAGE_BY_EXTENSION: Record<string, LanguageInfo> = {",
-    serializeMap(byExtension),
-    "};",
+    "export const LANGUAGES: readonly LanguageInfo[] = [",
+    ...outputLanguages.map((language) => `  ${serializeLanguage(language)},`),
+    "];",
     "",
-    "export const LANGUAGE_BY_FILENAME: Record<string, LanguageInfo> = {",
-    serializeMap(byFilename),
-    "};",
+    "/** Extension (lowercase, no dot) to LANGUAGES index; arrays list ambiguous claims, best first. */",
+    `export const EXTENSIONS: Readonly<Record<string, number | readonly number[]>> = ${serializeRecord(extensions)};`,
+    "",
+    "/** Exact lowercase file name to LANGUAGES index. */",
+    `export const FILENAMES: Readonly<Record<string, number>> = ${serializeRecord(filenames)};`,
+    "",
+    "/** Shebang interpreter to LANGUAGES index. */",
+    `export const INTERPRETERS: Readonly<Record<string, number>> = ${serializeRecord(interpreters)};`,
+    "",
+    "/** Linguist vendor.yml: paths excluded from language statistics. */",
+    `export const VENDOR_PATTERNS: readonly string[] = ${JSON.stringify(vendorPatterns, null, 2)};`,
+    "",
+    "/** Linguist documentation.yml: documentation paths excluded from language statistics. */",
+    `export const DOCUMENTATION_PATTERNS: readonly string[] = ${JSON.stringify(documentationPatterns, null, 2)};`,
     "",
   ].join("\n");
 }
 
-function toLanguageInfo(
-  language: LinguistLanguage,
-  colorByName: Map<string, number>,
-  iconNames: Set<string>,
-): GeneratedLanguage {
-  const name = language.group || language.name;
-  const icon = ICON_BY_LANGUAGE[name];
-  const info: GeneratedLanguage = {
-    color: colorByName.get(name) || language.color || DEFAULT_COLOR,
-    name,
+function rankNames(
+  names: string[],
+  isPrimary: (name: string) => boolean,
+  preferred: string | undefined,
+  linguist: Record<string, LinguistLanguage>,
+): string[] {
+  const unique = [...new Set(names)];
+  const typeRank: Record<LanguageType, number> = { data: 2, markup: 1, programming: 0, prose: 3 };
+  const popularity = (name: string) => {
+    const index = (POPULARITY as readonly string[]).indexOf(linguist[name]?.group ?? name);
+    return index === -1 ? POPULARITY.length : index;
   };
 
-  if (icon && iconNames.has(icon)) {
-    info.icon = icon;
+  return unique.sort((left, right) => {
+    const preferredOrder = Number(right === preferred) - Number(left === preferred);
+    if (preferredOrder !== 0) return preferredOrder;
+    const primaryOrder = Number(isPrimary(right)) - Number(isPrimary(left));
+    if (primaryOrder !== 0) return primaryOrder;
+    const popularityOrder = popularity(left) - popularity(right);
+    if (popularityOrder !== 0) return popularityOrder;
+    const typeOrder =
+      typeRank[linguist[left]?.type ?? "programming"] -
+      typeRank[linguist[right]?.type ?? "programming"];
+    if (typeOrder !== 0) return typeOrder;
+    return left.localeCompare(right);
+  });
+}
+
+function compactIndexes(indexes: number[]): number | number[] {
+  const unique = [...new Set(indexes)];
+  return unique.length === 1 ? (unique[0] as number) : unique;
+}
+
+async function readYaml(file: string): Promise<unknown> {
+  return Bun.YAML.parse(await Bun.file(join(LINGUIST_DIR, file)).text());
+}
+
+async function iconNames(): Promise<Set<string>> {
+  const files = await readdir(ASSET_DIR);
+  return new Set(files.filter((file) => file.endsWith(".png")).map((file) => file.slice(0, -4)));
+}
+
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) {
+    list.push(value);
+  } else {
+    map.set(key, [value]);
   }
-
-  return info;
 }
 
-function serializeMap(map: Record<string, GeneratedLanguage>): string {
-  return Object.entries(map)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, value]) => `  ${serializeKey(key)}: ${serializeLanguageInfo(value)},`)
-    .join("\n");
+function sortedEntries<V>(map: Map<string, V>): Array<[string, V]> {
+  return [...map.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 }
 
-function serializeKey(key: string): string {
-  return /^[$A-Z_a-z][$\w]*$/.test(key) ? key : JSON.stringify(key);
-}
-
-function serializeLanguageInfo(info: GeneratedLanguage): string {
-  const parts = [`color: 0x${info.color.toString(16).padStart(6, "0")}`];
-  if (info.icon) {
-    parts.push(`icon: ${JSON.stringify(info.icon)}`);
-  }
-  parts.push(`name: ${JSON.stringify(info.name)}`);
+function serializeLanguage(language: OutputLanguage): string {
+  const parts = [
+    `color: 0x${language.color.toString(16).padStart(6, "0")}`,
+    ...(language.icon ? [`icon: ${JSON.stringify(language.icon)}`] : []),
+    `name: ${JSON.stringify(language.name)}`,
+    `type: ${JSON.stringify(language.type)}`,
+  ];
   return `{ ${parts.join(", ")} }`;
+}
+
+function serializeRecord(record: Record<string, number | number[]>): string {
+  const lines = Object.entries(record).map(
+    ([key, value]) =>
+      `  ${JSON.stringify(key)}: ${Array.isArray(value) ? `[${value.join(", ")}]` : value},`,
+  );
+  return `{\n${lines.join("\n")}\n}`;
 }
 
 function normalizeExtension(extension: string): string {
   const value = extension.toLowerCase();
-  if (!value.startsWith(".") || value.includes("*")) {
-    return "";
-  }
-
-  return value.slice(1);
+  return value.startsWith(".") && !value.includes("*") ? value.slice(1) : "";
 }
 
-function normalizeFilename(filename: string): string {
-  const value = filename.toLowerCase();
-  return value.includes("*") ? "" : value;
-}
-
-function parseColor(value: string): number | undefined {
-  return /^#[0-9a-f]{6}$/i.test(value) ? Number.parseInt(value.slice(1), 16) : undefined;
-}
-
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-
-  return trimmed;
+function parseColor(value: string | undefined): number | undefined {
+  return value && /^#[0-9a-f]{6}$/i.test(value) ? Number.parseInt(value.slice(1), 16) : undefined;
 }
