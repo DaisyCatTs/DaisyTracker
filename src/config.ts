@@ -20,7 +20,6 @@ export function readActionConfig(env: Env = process.env): ActionConfig {
   const githubTokenInput = parseToken(getInput("github-token", env));
 
   return {
-    authorAvatar: parseBoolean(getInput("author-avatar", env), true),
     avatarUrl: getInput("avatar-url", env),
     configFile: getInput("config-file", env) || ".github/daisytracker.yml",
     color: parseOptionalColor(getInput("color", env)),

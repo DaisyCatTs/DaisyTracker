@@ -2,20 +2,21 @@
  * Optional per-repository settings in `.github/daisytracker.yml`, read from the repository at
  * the commit being reported (so a private repository needs no extra secret):
  *
- *   default:                       # icon and name for cards that touch no listed area
+ *   default:                       # who posts cards that touch no listed area
  *     name: Evvect Media
- *     icon: .github/daisytracker/icons/evvect.png
- *   areas:                         # first match by changed lines wins the card's icon
- *     - name: Evvect Playout
+ *     icon: https://example.com/evvect.png
+ *   areas:                         # the area with most changed lines posts the card
+ *     - name: Evvect Playout       # shown as the message sender
  *       paths: ["apps/playout/**"]
- *       icon: .github/daisytracker/icons/playout.png   # repo path or https URL
- *       color: "#3b82f6"                               # optional accent for pushes and merges
+ *       icon: https://example.com/playout.png   # public https URL, the sender avatar
+ *       color: "#3b82f6"                        # optional accent for pushes and merges
  *   housekeeping: ["**\/*.baseline.json"]   # collapsed into "+N housekeeping files"
  *   tests: ["e2e/**"]                       # listed under Tests, on top of the built-in rules
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
+import type { CardSender } from "./card";
 import type { MessageFile } from "./components";
 import { globMatches } from "./filter";
 import type { GitHubClient } from "./github-api";
@@ -49,15 +50,7 @@ export interface RepoFiles {
 }
 
 export const EMPTY_CONFIG: RepoConfig = { areas: [], housekeeping: [], tests: [] };
-const MAX_ICON_BYTES = 512 * 1024;
 const MIN_AREA_SHARE = 0.25;
-const ICON_TYPES: Record<string, string> = {
-  gif: "image/gif",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-};
 
 const TEST_PATTERNS = [
   /(^|\/)(tests?|__tests__|specs?|e2e|integration-tests)\//i,
@@ -162,6 +155,29 @@ export function areaFor(
   return bestWeight >= total * MIN_AREA_SHARE ? best : undefined;
 }
 
+/** How many other areas a change touches besides `main`, for an "Evvect Playout +2 more" label. */
+export function otherAreaCount(
+  config: RepoConfig,
+  files: Array<{ path: string }>,
+  main: Area | undefined,
+): number {
+  if (!main) return 0;
+  const touched = new Set<Area>();
+  for (const file of files) {
+    if (isHousekeeping(config, file.path)) continue;
+    const area = config.areas.find((candidate) =>
+      candidate.paths.some((pattern) => globMatches(pattern, file.path)),
+    );
+    if (area && area !== main) touched.add(area);
+  }
+  return touched.size;
+}
+
+/** "Evvect Playout +2 more" */
+export function areaLabel(main: Area | undefined, others: number): string | undefined {
+  return main ? `${main.name}${others > 0 ? ` +${others} more` : ""}` : undefined;
+}
+
 /** Lockfiles, generated and vendored files, plus the repository's own housekeeping globs. */
 export function isHousekeeping(config: RepoConfig, path: string): boolean {
   if (config.housekeeping.some((pattern) => globMatches(pattern, path))) return true;
@@ -176,44 +192,10 @@ export function isTestPath(config: RepoConfig, path: string): boolean {
   );
 }
 
-/** Turns an area's icon setting into a thumbnail: https URLs as-is, repo paths as attachments. */
-export async function resolveIcon(
-  identityValue: Omit<Area, "paths"> | undefined,
-  files: RepoFiles,
-): Promise<CardIcon | undefined> {
-  const icon = identityValue?.icon;
-  if (!icon || !identityValue) return undefined;
-  if (/^https:\/\//i.test(icon)) {
-    return { description: identityValue.name, url: icon };
-  }
-
-  const extension = icon.split(".").pop()?.toLowerCase() ?? "";
-  const contentType = ICON_TYPES[extension];
-  if (!contentType) {
-    warn(`Icon ${icon} must be a png, jpg, gif or webp file.`);
-    return undefined;
-  }
-
-  try {
-    const data = await files.read(icon.replace(/^\.?\//, ""));
-    if (!data) {
-      warn(`Icon ${icon} was not found in the repository.`);
-      return undefined;
-    }
-    if (data.length > MAX_ICON_BYTES) {
-      warn(`Icon ${icon} is larger than 512 KB; skipped.`);
-      return undefined;
-    }
-    const name = `area-${slug(identityValue.name)}.${extension}`;
-    return {
-      description: identityValue.name,
-      file: { contentType, data, name },
-      url: `attachment://${name}`,
-    };
-  } catch (error) {
-    warn(`Could not load icon ${icon}: ${error instanceof Error ? error.message : String(error)}`);
-    return undefined;
-  }
+/** The name and avatar a card is posted as: the product area, or the default. */
+export function senderOf(identityValue: Omit<Area, "paths"> | undefined): CardSender | undefined {
+  if (!identityValue) return undefined;
+  return { avatar: identityValue.icon, name: identityValue.name };
 }
 
 function identity(record: Record<string, unknown>, where: string): Omit<Area, "paths"> {
@@ -222,7 +204,12 @@ function identity(record: Record<string, unknown>, where: string): Omit<Area, "p
   }
   const color = record.color === undefined ? undefined : parseColor(record.color, `${where}.color`);
   if (record.icon !== undefined && typeof record.icon !== "string") {
-    throw new Error(`${where}.icon must be a path or https URL.`);
+    throw new Error(`${where}.icon must be a public https URL.`);
+  }
+  if (typeof record.icon === "string" && !/^https:[/][/]/i.test(record.icon)) {
+    throw new Error(
+      `${where}.icon must be a public https URL (Discord fetches message avatars itself).`,
+    );
   }
   return {
     name: record.name.trim(),
@@ -260,13 +247,4 @@ function asRecord(value: unknown, where: string): Record<string, unknown> {
     throw new Error(`${where} must be a mapping.`);
   }
   return value as Record<string, unknown>;
-}
-
-function slug(value: string): string {
-  return (
-    value
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "icon"
-  );
 }

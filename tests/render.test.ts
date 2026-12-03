@@ -115,7 +115,7 @@ describe("renderPush: merged pull request", () => {
 
   test("shows gate evidence, lines and files, never a language percentage", () => {
     expect(text).toContain(
-      "✅ **186** tests passed · **+403** / **−16** · **3** files + 2 housekeeping",
+      "✅ Tests **186/186** · **+403** / **−16** · **3** files + 2 housekeeping",
     );
     expect(text).not.toContain("TypeScript");
     expect(text).not.toMatch(/\d+%/);
@@ -145,63 +145,62 @@ describe("renderPush: merged pull request", () => {
   });
 });
 
-describe("renderPush: icons", () => {
-  test("uses the area icon and name when given", async () => {
+describe("renderPush: who and what", () => {
+  test("posts as the product area, with the author as the thumbnail", async () => {
     const event = await fixtureEvent("push.single.json");
     const message = only(
       renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig(), {
         area: SUITE_CONFIG.areas[1],
-        icon: { description: "Evvect tooling", url: "https://cdn.example/evvect.png" },
         repoConfig: SUITE_CONFIG,
+        sender: { avatar: "https://cdn.example/evvect.png", name: "Evvect tooling" },
       }),
     );
-    expect(headerOf(message).accessory?.media.url).toBe("https://cdn.example/evvect.png");
+    expect(message.username).toBe("Evvect tooling");
+    expect(message.avatar_url).toBe("https://cdn.example/evvect.png");
+    expect(headerOf(message).accessory?.media.url).toBe("https://github.com/DaisyCatTs.png");
     expect(allText(message)).toContain("-# Evvect tooling · Feature");
   });
 
-  test("falls back to the repository owner's logo, never a language logo", async () => {
-    const payload = cloneSinglePayload();
-    (payload.repository as { owner: { avatar_url: string } }).owner.avatar_url =
-      "https://avatars.example/org-logo.png";
-    const message = only(
-      renderPush(eventFromPayload(payload), enrichmentOf(MERGE_FILES), defaultConfig()),
-    );
-    expect(headerOf(message).accessory?.media.url).toBe("https://avatars.example/org-logo.png");
-    // The author stays visible as the message's small avatar.
-    expect(message.avatar_url).toBe("https://github.com/DaisyCatTs.png");
+  test("without a config the webhook keeps its own name and avatar", async () => {
+    const event = await fixtureEvent("push.single.json");
+    const message = only(renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig()));
+    expect(message.username).toBeUndefined();
+    expect(message.avatar_url).toBeUndefined();
+    expect(headerOf(message).accessory?.media.url).toBe("https://github.com/DaisyCatTs.png");
   });
 
-  test("author-avatar false and avatar-url keep the webhook's own avatar or the set one", async () => {
+  test("username and avatar-url inputs win over the area", async () => {
     const event = await fixtureEvent("push.single.json");
-    const off = only(
-      renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig({ authorAvatar: false })),
-    );
-    expect(off.avatar_url).toBeUndefined();
-    const fixed = only(
+    const message = only(
       renderPush(
         event,
         enrichmentOf(MERGE_FILES),
-        defaultConfig({ avatarUrl: "https://cdn.example/bot.png" }),
+        defaultConfig({ avatarUrl: "https://cdn.example/bot.png", username: "Bot" }),
+        { repoConfig: EMPTY_CONFIG, sender: { avatar: "https://cdn.example/a.png", name: "Area" } },
       ),
     );
-    expect(fixed.avatar_url).toBe("https://cdn.example/bot.png");
+    expect(message.username).toBe("Bot");
+    expect(message.avatar_url).toBe("https://cdn.example/bot.png");
   });
 
-  test("uploads repository icons as attachments", async () => {
-    const event = await fixtureEvent("push.single.json");
-    const file = {
-      contentType: "image/png",
-      data: new Uint8Array([1, 2, 3]),
-      name: "area-playout.png",
-    };
+  test("hides a commit that only repeats the PR title", () => {
+    const payload = mergePayload();
+    const base = (payload.commits as Array<Record<string, unknown>>)[0]!;
+    (payload.commits as Array<Record<string, unknown>>).splice(2, 0, {
+      ...base,
+      id: "d".repeat(40),
+      message: "feat(deploy): station-tune sets one Broadcast station's buffer settings",
+    });
     const message = only(
-      renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig(), {
-        icon: { description: "Playout", file, url: "attachment://area-playout.png" },
+      renderPush(eventFromPayload(payload), enrichmentOf(MERGE_FILES), defaultConfig(), {
+        pull: {
+          number: 419,
+          title: "feat(deploy): station-tune sets one Broadcast station's buffer settings",
+        },
         repoConfig: EMPTY_CONFIG,
       }),
     );
-    expect(message.files).toEqual([file]);
-    expect(headerOf(message).accessory?.media.url).toBe("attachment://area-playout.png");
+    expect(allText(message)).not.toContain("**Commits**");
   });
 });
 

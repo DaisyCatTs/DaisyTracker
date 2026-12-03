@@ -10,10 +10,12 @@ import { filesBlock, joinParts } from "./render";
 import {
   type Area,
   areaFor,
+  areaLabel,
   type CardIcon,
+  otherAreaCount,
   type RepoConfig,
   type RepoFiles,
-  resolveIcon,
+  senderOf,
 } from "./repo-config";
 import {
   code,
@@ -25,6 +27,7 @@ import {
   softenMarkdown,
   summaryParagraph,
   testEvidence,
+  testsChip,
   truncate,
   unixTime,
 } from "./text";
@@ -141,24 +144,8 @@ export async function buildActivityCard(
 
   const result = await cardFor(eventName, payload, context);
   if ("card" in result) {
-    result.card.authorAvatar = actorOf(eventName, payload)?.avatar_url;
   }
   return result;
-}
-
-function actorOf(eventName: ActivityEventName, payload: ActivityPayload): User | undefined {
-  switch (eventName) {
-    case "pull_request":
-      return payload.pull_request?.user ?? payload.sender;
-    case "pull_request_review":
-      return payload.review?.user ?? payload.sender;
-    case "release":
-      return payload.release?.author ?? payload.sender;
-    case "issues":
-      return payload.action === "closed" ? payload.sender : (payload.issue?.user ?? payload.sender);
-    default:
-      return payload.sender;
-  }
 }
 
 async function cardFor(
@@ -228,7 +215,7 @@ async function pullRequestCard(
         ? [{ label: `Pull request #${pr.number}`, url: pr.html_url }]
         : pullButtons(pr.html_url, pr.number),
       eyebrow: joinParts([
-        area?.name,
+        areaLabel(area, files ? otherAreaCount(context.repoConfig, files, area) : 0),
         parsed.label,
         brief || pr.merged ? undefined : branchFlow(pr),
       ]),
@@ -243,9 +230,8 @@ async function pullRequestCard(
               ? `**${formatNumber(pr.changed_files)}** ${pr.changed_files === 1 ? "file" : "files"}`
               : undefined,
           ]),
-      icon:
-        (await iconFor(area, context)) ??
-        fallbackIcon(payload.repository, pr.user ?? payload.sender),
+      sender: senderFor(area, context),
+      icon: userIcon(pr.user ?? payload.sender),
       meta: meta(pr.user ?? payload.sender, payload.repository, pr.updated_at),
       summary: brief ? undefined : summaryParagraph(pr.body),
       title: `${emoji} ${verb} #${pr.number} · ${escapeMarkdown(truncate(parsed.subject, 160))}`,
@@ -280,7 +266,8 @@ async function reviewCard(
         },
       ],
       eyebrow: joinParts([area?.name, parsed.label]),
-      icon: (await iconFor(area, context)) ?? fallbackIcon(payload.repository, review.user),
+      sender: senderFor(area, context),
+      icon: userIcon(review.user),
       meta: meta(review.user ?? payload.sender, payload.repository, review.submitted_at),
       summary: summaryParagraph(review.body),
       title: `${approved ? "✅ Approved" : "✋ Changes requested on"} #${pr.number} · ${escapeMarkdown(truncate(parsed.subject, 160))}`,
@@ -310,9 +297,8 @@ async function releaseCard(
         release.prerelease ? "Pre-release" : "Release",
         named ? code(release.tag_name) : undefined,
       ]),
-      icon:
-        (await iconFor(defaults, context)) ??
-        fallbackIcon(payload.repository, release.author ?? payload.sender),
+      sender: senderFor(defaults, context),
+      icon: userIcon(release.author ?? payload.sender),
       meta: meta(release.author ?? payload.sender, payload.repository, release.published_at),
       summary: (name ?? "").includes(": ")
         ? softenMarkdown(truncate((name ?? "").split(/:\s+/).slice(1).join(": "), 240))
@@ -363,9 +349,8 @@ async function workflowRunCard(
         step ? `Failed at **${escapeMarkdown(truncate(step, 120))}**` : undefined,
         run.run_attempt && run.run_attempt > 1 ? `attempt ${run.run_attempt}` : undefined,
       ]),
-      icon:
-        (await iconFor(context.repoConfig.default, context)) ??
-        fallbackIcon(payload.repository, payload.sender),
+      sender: senderFor(context.repoConfig.default, context),
+      icon: userIcon(payload.sender),
       meta: meta(payload.sender, payload.repository, run.updated_at),
       // The commit the run checked out, not the cause: say so, so a merged PR doesn't read as the culprit.
       summary: commit
@@ -428,7 +413,8 @@ async function issueCard(
       blocks: [],
       buttons: [{ label: `Issue #${issue.number}`, url: issue.html_url }],
       eyebrow: joinParts([(area ?? context.repoConfig.default)?.name, ...labels]),
-      icon: (await iconFor(area, context)) ?? fallbackIcon(payload.repository, issue.user),
+      sender: senderFor(area, context),
+      icon: userIcon(issue.user),
       meta: meta(
         action === "closed" ? payload.sender : issue.user,
         payload.repository,
@@ -518,11 +504,8 @@ async function pullFiles(
   }
 }
 
-async function iconFor(
-  identity: Parameters<typeof resolveIcon>[0],
-  context: ActivityContext,
-): Promise<CardIcon | undefined> {
-  return resolveIcon(identity ?? context.repoConfig.default, context.repoFiles);
+function senderFor(identity: Parameters<typeof senderOf>[0], context: ActivityContext) {
+  return senderOf(identity ?? context.repoConfig.default);
 }
 
 function pullButtons(url: string | undefined, number: number): CardButton[] {
@@ -540,9 +523,7 @@ function branchFlow(pr: PullRequestPayload): string | undefined {
 }
 
 function testsFact(tests: NonNullable<ReturnType<typeof testEvidence>>): string {
-  return tests.failed
-    ? `❌ **${formatNumber(tests.failed)}** failed of ${formatNumber(tests.passed + tests.failed)} tests`
-    : `✅ **${formatNumber(tests.passed)}** tests passed`;
+  return testsChip(tests);
 }
 
 function meta(
@@ -566,18 +547,6 @@ function meta(
     joinParts([who, repo, branch ? code(branch) : undefined, when ? `<t:${when}:R>` : undefined]) ??
     "GitHub"
   );
-}
-
-/** The repository owner's avatar (an organisation's logo), else the person's. */
-function fallbackIcon(
-  repository: Repository | undefined,
-  user: User | undefined,
-): CardIcon | undefined {
-  const owner = repository?.owner;
-  if (isHttpUrl(owner?.avatar_url)) {
-    return { description: owner?.login ?? "owner", url: owner.avatar_url };
-  }
-  return userIcon(user);
 }
 
 function userIcon(user: User | undefined): CardIcon | undefined {

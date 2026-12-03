@@ -126,8 +126,8 @@ card has the same shape, so a channel reads like a product feed:
   `🔀 Merged #419 · Station-tune sets one Broadcast station's buffer settings`
 - what it means: the first paragraph of the pull request (or commit body), trimmed to
   whole sentences
-- who, where and a live relative time, with the **product area's icon** as the thumbnail
-  (from your [repository config](#repository-config)), or the author's avatar
+- who, where and a live relative time, with the author's avatar as the thumbnail; with a
+  [repository config](#repository-config) the card is posted as the product (sender name and icon)
 - one facts line: `✅ 186 tests passed · +403 / −16 · 5 files · TypeScript, Shell`
 - real changes biggest first, tests listed apart, and lockfiles, generated files and your
   own housekeeping globs folded into one line: `+2 housekeeping files: name-check.baseline.json …`
@@ -157,24 +157,28 @@ follow-up cards (up to `max-messages`) instead of being cut off.
 ## Repository Config
 
 An optional `.github/daisytracker.yml` (path set by `config-file`) is read from the
-repository at the reported commit, so private repositories need no extra secret:
+repository at the reported commit, so private repositories need no extra secret. It lets
+each card be **posted as the product it is about**: the message's sender name and avatar
+become the product area, while the card's thumbnail stays the author's avatar.
 
 ```yaml
-default:                      # name and icon for cards that touch no listed area
+default:                      # who posts cards that touch no listed area
   name: Evvect Media
-  icon: .github/daisytracker/icons/evvect.png
-areas:                        # the area with most changed lines gives the card its icon
+  icon: https://example.com/evvect.png
+  color: "#4aa8ff"            # optional accent for pushes and merges
+areas:                        # the area with most changed lines posts the card
   - name: Evvect Playout
     paths: ["apps/playout/**"]
-    icon: .github/daisytracker/icons/playout.png   # repo path (uploaded) or https URL
-    color: "#3b82f6"                               # optional accent for pushes and merges
-housekeeping: ["**/*.baseline.json"]               # folded into "+N housekeeping files"
-tests: ["e2e/**"]                                  # extra test paths
+    icon: https://example.com/playout.png   # public https URL: Discord fetches avatars itself
+    color: "#1894f2"
+housekeeping: ["**/*.baseline.json"]          # folded into "+N housekeeping files"
+tests: ["e2e/**"]                             # extra test paths
 ```
 
-An area must own at least a quarter of the changed lines, otherwise the card uses
-`default`. Icons may be PNG, JPG, GIF or WebP up to 512 KB. A missing file is fine; a
-broken one is reported as a warning and ignored.
+An area must own at least a quarter of the changed lines, otherwise `default` posts the
+card; a change that also touches other areas reads `Evvect Playout +2 more`. The
+`username` and `avatar-url` inputs still win when set. A missing file is fine; a broken
+one is reported as a warning and ignored.
 
 ## Events
 
@@ -302,7 +306,6 @@ if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
 | `title` | event-specific title | Custom card heading. |
 | `color` | `auto` | Card accent colour as `auto`, `#rrggbb`, `0xrrggbb`, or decimal. `auto` colours by meaning: the dominant language, amber for force pushes, red for deletions. |
 | `username` | webhook default | Discord webhook username override. Omit to use the webhook's configured Discord name. |
-| `author-avatar` | `true` | Shows the author's avatar as the message's small avatar, so who did it stays visible; the webhook's name is kept. Ignored when `avatar-url` is set. |
 | `avatar-url` | webhook default | Discord webhook avatar URL override. Omit to use the webhook's configured Discord avatar. |
 | `thread-id` | empty | Existing Discord thread ID to send into. |
 | `thread-name` | empty | Thread name to create when the webhook belongs to a forum or media channel. |

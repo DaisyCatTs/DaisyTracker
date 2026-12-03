@@ -2,8 +2,6 @@ export type DependencyUpdateMode = "silent" | "compact" | "full";
 export type RefType = "branch" | "tag" | "unknown";
 
 export interface ActionConfig {
-  /** Use the author's avatar as the message avatar (the webhook's name is kept). */
-  authorAvatar: boolean;
   avatarUrl: string;
   /** Repository path of the optional `.github/daisytracker.yml`. */
   configFile: string;

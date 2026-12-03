@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   areaFor,
+  areaLabel,
   EMPTY_CONFIG,
   isHousekeeping,
   isTestPath,
   loadRepoConfig,
+  otherAreaCount,
   parseRepoConfig,
   type RepoFiles,
-  resolveIcon,
+  senderOf,
 } from "../src/repo-config";
 
 function files(entries: Record<string, string | Uint8Array>): RepoFiles {
@@ -22,11 +24,11 @@ function files(entries: Record<string, string | Uint8Array>): RepoFiles {
 const YAML = `
 default:
   name: Evvect Media
-  icon: .github/daisytracker/icons/evvect.png
+  icon: https://cdn.example/evvect.png
 areas:
   - name: Evvect Playout
     paths: ["apps/playout/**"]
-    icon: .github/daisytracker/icons/playout.png
+    icon: https://cdn.example/playout.png
     color: "#3b82f6"
   - name: Evvect Broadcast
     paths: [apps/broadcast/**, crates/broadcast-*/**]
@@ -42,12 +44,12 @@ describe("loadRepoConfig", () => {
       ".github/daisytracker.yml",
     );
     expect(config.default).toEqual({
-      icon: ".github/daisytracker/icons/evvect.png",
+      icon: "https://cdn.example/evvect.png",
       name: "Evvect Media",
     });
     expect(config.areas[0]).toEqual({
       color: 0x3b82f6,
-      icon: ".github/daisytracker/icons/playout.png",
+      icon: "https://cdn.example/playout.png",
       name: "Evvect Playout",
       paths: ["apps/playout/**"],
     });
@@ -121,35 +123,41 @@ describe("path rules", () => {
   });
 });
 
-describe("resolveIcon", () => {
-  test("https icons are used directly", async () => {
-    expect(await resolveIcon({ icon: "https://cdn.example/a.png", name: "A" }, files({}))).toEqual({
-      description: "A",
-      url: "https://cdn.example/a.png",
+describe("senderOf", () => {
+  test("posts as the area name and its https icon", () => {
+    expect(senderOf({ icon: "https://cdn.example/a.png", name: "A" })).toEqual({
+      avatar: "https://cdn.example/a.png",
+      name: "A",
     });
+    expect(senderOf({ name: "B" })).toEqual({ avatar: undefined, name: "B" });
+    expect(senderOf(undefined)).toBeUndefined();
   });
 
-  test("repository icons become attachments", async () => {
-    const icon = await resolveIcon(
-      { icon: ".github/icons/playout.png", name: "Evvect Playout" },
-      files({ ".github/icons/playout.png": new Uint8Array([137, 80, 78, 71]) }),
+  test("icons must be public https URLs, because Discord fetches avatars itself", () => {
+    expect(() => parseRepoConfig({ default: { icon: ".github/icons/a.png", name: "A" } })).toThrow(
+      "public https URL",
     );
-    expect(icon?.url).toBe("attachment://area-evvect-playout.png");
-    expect(icon?.file?.contentType).toBe("image/png");
-    expect(icon?.file?.data).toEqual(new Uint8Array([137, 80, 78, 71]));
   });
+});
 
-  test("missing, oversized or unsupported icons are skipped", async () => {
-    expect(await resolveIcon({ icon: "a.png", name: "A" }, files({}))).toBeUndefined();
-    expect(
-      await resolveIcon({ icon: "a.svg", name: "A" }, files({ "a.svg": "<svg/>" })),
-    ).toBeUndefined();
-    expect(
-      await resolveIcon(
-        { icon: "a.png", name: "A" },
-        files({ "a.png": new Uint8Array(600 * 1024) }),
-      ),
-    ).toBeUndefined();
-    expect(await resolveIcon(undefined, files({}))).toBeUndefined();
+describe("area labels", () => {
+  test("names the main area and counts the others", () => {
+    const config = parseRepoConfig({
+      areas: [
+        { name: "Playout", paths: ["apps/playout/**"] },
+        { name: "Visual", paths: ["apps/visual/**"] },
+        { name: "Broadcast", paths: ["apps/broadcast/**"] },
+      ],
+    });
+    const files = [
+      { path: "apps/playout/a.rs" },
+      { path: "apps/visual/b.rs" },
+      { path: "apps/broadcast/c.rs" },
+      { path: "Cargo.lock" },
+    ];
+    const main = config.areas[0];
+    expect(areaLabel(main, otherAreaCount(config, files, main))).toBe("Playout +2 more");
+    expect(areaLabel(main, 0)).toBe("Playout");
+    expect(areaLabel(undefined, 3)).toBeUndefined();
   });
 });

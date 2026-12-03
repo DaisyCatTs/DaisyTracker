@@ -1,7 +1,7 @@
 /**
  * One visual system for every event: a Components V2 container with
  *
- *   [eyebrow label]                                   [area icon or avatar]
+ *   [eyebrow label]                                   [author's avatar]
  *   ### emoji Title in plain words
  *   summary (what this means, from the PR or release body)
  *   -# who · where · when
@@ -51,6 +51,12 @@ export const ACCENTS = {
   review: 0xf59e0b,
 } as const;
 
+export interface CardSender {
+  /** A public https URL; Discord fetches message avatars itself. */
+  avatar?: string;
+  name: string;
+}
+
 export interface CardButton {
   label: string;
   url: string | undefined;
@@ -68,8 +74,8 @@ export interface CardSpec {
   icon?: CardIcon;
   /** "-# who · where · when" under the title. */
   meta: string;
-  /** The author's avatar, shown small as the message avatar when `author-avatar` is on. */
-  authorAvatar?: string;
+  /** Post as this name and avatar (the product area), unless username or avatar-url are set. */
+  sender?: CardSender;
   summary?: string;
   /** Markdown title without the leading ###. */
   title: string;
@@ -139,7 +145,7 @@ export function renderCard(spec: CardSpec, config: ActionConfig): DiscordWebhook
   );
 
   const messages = [first, ...continuation].map((card, index) =>
-    message(card, config, index === 0 ? spec.icon : undefined, index === 0, spec.authorAvatar),
+    message(card, config, index === 0 ? spec.icon : undefined, index === 0, spec.sender),
   );
   return capMessages(messages, config.maxMessages);
 }
@@ -166,14 +172,14 @@ function message(
   config: ActionConfig,
   icon: CardIcon | undefined,
   first: boolean,
-  authorAvatar: string | undefined,
+  sender: CardSender | undefined,
 ): DiscordWebhookMessage {
   return {
     allowed_mentions: config.suppressMentions ? { parse: [] } : undefined,
     avatar_url: isHttpUrl(config.avatarUrl)
       ? config.avatarUrl
-      : config.authorAvatar && isHttpUrl(authorAvatar)
-        ? authorAvatar
+      : isHttpUrl(sender?.avatar)
+        ? sender.avatar
         : undefined,
     components: [card],
     ...(icon?.file ? { files: [icon.file] } : {}),
@@ -183,7 +189,10 @@ function message(
       first && config.threadName
         ? truncate(config.threadName, DISCORD_LIMITS.threadName)
         : undefined,
-    username: config.username ? truncate(config.username, DISCORD_LIMITS.username) : undefined,
+    username:
+      config.username || sender?.name
+        ? truncate(config.username || sender?.name || "", DISCORD_LIMITS.username)
+        : undefined,
   };
 }
 

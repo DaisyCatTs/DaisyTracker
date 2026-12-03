@@ -3,17 +3,19 @@
  * with the commit subject; the body lists real changes biggest first, tests apart, and folds
  * lockfiles and other housekeeping into one line.
  */
-import { ACCENTS, type CardButton, type CardSpec, renderCard } from "./card";
+import { ACCENTS, type CardButton, type CardSender, type CardSpec, renderCard } from "./card";
 import type { DiscordWebhookMessage } from "./components";
 import { isHttpUrl } from "./components";
 import { filesFromCommits } from "./github-api";
 import { analyzeLanguages, type LanguageBreakdown, UNKNOWN_LANGUAGE } from "./languages";
 import {
   type Area,
+  areaLabel,
   type CardIcon,
   EMPTY_CONFIG,
   isHousekeeping,
   isTestPath,
+  otherAreaCount,
   type RepoConfig,
 } from "./repo-config";
 import {
@@ -26,6 +28,7 @@ import {
   shortSha,
   summaryParagraph,
   testEvidence,
+  testsChip,
   truncate,
   unixTime,
 } from "./text";
@@ -50,8 +53,8 @@ export interface PullInfo {
 
 export interface PushContext {
   area?: Area;
-  icon?: CardIcon;
   pull?: PullInfo;
+  sender?: CardSender;
   repoConfig: RepoConfig;
 }
 
@@ -83,20 +86,23 @@ export function renderPush(
   const spec: CardSpec = {
     accent,
     blocks: [
-      commitsBlock(event, config.maxCommits, Boolean(pull)),
+      commitsBlock(event, config.maxCommits, pull),
       filesBlock(enrichment.files, repoConfig, config.maxFilesPerSection),
       notes.length ? notes.map((note) => `-# ⚠️ ${note}`).join("\n") : undefined,
     ].filter((block): block is string => Boolean(block)),
     buttons: pushButtons(event, latest, pull),
-    eyebrow: joinParts([context.area?.name, label]),
+    eyebrow: joinParts([
+      areaLabel(context.area, otherAreaCount(repoConfig, enrichment.files, context.area)),
+      label,
+    ]),
     facts: factsLine(
       enrichment,
       pull ? undefined : breakdown,
       testEvidence(pull?.body),
       repoConfig,
     ),
-    icon: context.icon ?? avatarIcon(event),
-    authorAvatar: event.sender?.avatarUrl,
+    icon: avatarIcon(event),
+    sender: context.sender,
     meta: metaLine(event),
     summary,
     title,
@@ -119,7 +125,6 @@ export function renderDependencySummary(
       eyebrow: "Dependencies",
       facts: `**${plural(event.commits.length, "commit")}** · ${plural(files.length, "file")} · ${escapeMarkdown(reason)}`,
       icon: avatarIcon(event),
-      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `📦 Dependency update on ${code(event.refName || "unknown")}`,
     },
@@ -139,7 +144,6 @@ export function renderRefDeleted(
       buttons: [{ label: "Repository", url: event.repository.url }],
       facts: `Last commit on it was ${code(shortSha(event.before))}.`,
       icon: avatarIcon(event),
-      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `🗑️ Deleted ${kind} ${code(event.refName || "unknown")}`,
     },
@@ -225,11 +229,7 @@ function factsLine(
 ): string | undefined {
   const parts: string[] = [];
   if (tests) {
-    parts.push(
-      tests.failed
-        ? `❌ **${formatNumber(tests.failed)}** failed of ${formatNumber(tests.passed + tests.failed)} tests`
-        : `✅ **${formatNumber(tests.passed)}** tests passed`,
-    );
+    parts.push(testsChip(tests));
   }
   if (!enrichment.fileDetailsUnavailable && enrichment.fileCount > 0) {
     if (enrichment.stats) {
@@ -263,13 +263,20 @@ function factsLine(
 function commitsBlock(
   event: NormalizedPushEvent,
   maxCommits: number,
-  isMerge: boolean,
+  pull: PullInfo | undefined,
 ): string | undefined {
+  const isMerge = Boolean(pull);
   const commits = meaningfulCommits(event);
   const syncMerges = event.commits.length - commits.length;
-  // The merge commit itself is the headline; list what went into it.
+  // The merge commit is the headline; list what went into it, minus a commit that only
+  // repeats the PR title.
+  const headline = pull?.title ? firstLine(pull.title).toLowerCase() : undefined;
   const listed = isMerge
-    ? commits.filter((commit) => !/^Merge pull request #/.test(commit.message))
+    ? commits.filter(
+        (commit) =>
+          !/^Merge pull request #/.test(commit.message) &&
+          firstLine(commit.message).toLowerCase() !== headline,
+      )
     : commits;
   // One commit says nothing the headline does not already say.
   if (listed.length <= 1) {
@@ -403,12 +410,9 @@ function metaLine(event: NormalizedPushEvent): string {
   ]) as string;
 }
 
-/** Without an area icon the card shows the repository owner's avatar (an organisation's logo). */
+/** The person who pushed; the product shows as the message's sender instead. */
 function avatarIcon(event: NormalizedPushEvent): CardIcon | undefined {
-  if (isHttpUrl(event.repository.avatarUrl)) {
-    return { description: event.repository.owner, url: event.repository.avatarUrl };
-  }
-  const url = event.sender?.avatarUrl;
+  const url = event.sender?.avatarUrl || event.repository.avatarUrl;
   return isHttpUrl(url) ? { description: event.actor, url } : undefined;
 }
 

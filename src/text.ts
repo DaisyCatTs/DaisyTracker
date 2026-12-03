@@ -200,6 +200,15 @@ export function testEvidence(body: string | null | undefined): TestEvidence | un
     .sort((left, right) => right.passed - left.passed)[0];
 }
 
+/** "✅ Tests **44/44**" when the total is known, "✅ **44** tests passed" otherwise. */
+export function testsChip(tests: TestEvidence): string {
+  if (tests.failed === undefined) {
+    return `✅ **${formatNumber(tests.passed)}** tests passed`;
+  }
+  const total = formatNumber(tests.passed + tests.failed);
+  return `${tests.failed > 0 ? "❌" : "✅"} Tests **${formatNumber(tests.passed)}/${total}**`;
+}
+
 function toNumber(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const parsed = Number.parseInt(value.replace(/,/g, ""), 10);

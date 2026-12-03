@@ -111,10 +111,14 @@ describe("pull_request", () => {
       "-# Evvect Broadcast · Feature · deploy\n### 🆕 Opened #419 · Station-tune for one Broadcast station",
     );
     expect(text).toContain("Station-tune sets one Broadcast station's buffer settings.");
-    expect(text).toContain("✅ **186** tests passed · **+403** / **−16** · **5** files");
+    expect(text).toContain("✅ Tests **186/186** · **+403** / **−16** · **5** files");
     expect(text).toContain("`apps/broadcast/src/tune.rs` +181 −2");
     expect(text).toContain("-# +1 housekeeping file: `Cargo.lock`");
-    expect(spec.icon?.url).toBe("https://cdn.example/broadcast.png");
+    expect(spec.sender).toEqual({
+      avatar: "https://cdn.example/broadcast.png",
+      name: "Evvect Broadcast",
+    });
+    expect(spec.icon?.url).toBe("https://avatars.githubusercontent.com/u/1");
     expect(buttonsOf(message).map(([label]) => label)).toEqual(["Pull request #419", "Files"]);
   });
 
@@ -229,7 +233,7 @@ describe("release", () => {
     expect(text).toContain("-# Evvect Media · Release · `v1.0.0`\n### 🚀 Evvect Playout 1.0");
     expect(text).toContain("**Highlights**\n- **Segue** preview in the log #12\n- Faster startup");
     expect(text).not.toContain("not a highlight");
-    expect(spec.icon?.url).toBe("https://cdn.example/evvect.png");
+    expect(spec.sender?.avatar).toBe("https://cdn.example/evvect.png");
   });
 
   test("other release actions are skipped", async () => {

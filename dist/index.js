@@ -7655,6 +7655,13 @@ function testEvidence(body) {
   }
   return found.filter((evidence) => evidence.passed > 0).sort((left, right) => right.passed - left.passed)[0];
 }
+function testsChip(tests) {
+  if (tests.failed === void 0) {
+    return `\u2705 **${formatNumber(tests.passed)}** tests passed`;
+  }
+  const total = formatNumber(tests.passed + tests.failed);
+  return `${tests.failed > 0 ? "\u274C" : "\u2705"} Tests **${formatNumber(tests.passed)}/${total}**`;
+}
 function toNumber(value) {
   if (value === void 0) return void 0;
   const parsed = Number.parseInt(value.replace(/,/g, ""), 10);
@@ -7732,7 +7739,7 @@ function renderCard(spec, config) {
     )
   );
   const messages = [first, ...continuation].map(
-    (card, index) => message(card, config, index === 0 ? spec.icon : void 0, index === 0, spec.authorAvatar)
+    (card, index) => message(card, config, index === 0 ? spec.icon : void 0, index === 0, spec.sender)
   );
   return capMessages(messages, config.maxMessages);
 }
@@ -7753,16 +7760,16 @@ ${line}` : line;
   if (current) chunks.push(current);
   return chunks;
 }
-function message(card, config, icon, first, authorAvatar) {
+function message(card, config, icon, first, sender) {
   return {
     allowed_mentions: config.suppressMentions ? { parse: [] } : void 0,
-    avatar_url: isHttpUrl(config.avatarUrl) ? config.avatarUrl : config.authorAvatar && isHttpUrl(authorAvatar) ? authorAvatar : void 0,
+    avatar_url: isHttpUrl(config.avatarUrl) ? config.avatarUrl : isHttpUrl(sender?.avatar) ? sender.avatar : void 0,
     components: [card],
     ...icon?.file ? { files: [icon.file] } : {},
     flags: IS_COMPONENTS_V2,
     // Only the first message may create a forum thread; the rest are sent into it.
     thread_name: first && config.threadName ? truncate2(config.threadName, DISCORD_LIMITS.threadName) : void 0,
-    username: config.username ? truncate2(config.username, DISCORD_LIMITS.username) : void 0
+    username: config.username || sender?.name ? truncate2(config.username || sender?.name || "", DISCORD_LIMITS.username) : void 0
   };
 }
 function capMessages(messages, max) {
@@ -11452,15 +11459,7 @@ function escapeRegex(value) {
 
 // src/repo-config.ts
 var EMPTY_CONFIG = { areas: [], housekeeping: [], tests: [] };
-var MAX_ICON_BYTES = 512 * 1024;
 var MIN_AREA_SHARE = 0.25;
-var ICON_TYPES = {
-  gif: "image/gif",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp"
-};
 var TEST_PATTERNS = [
   /(^|\/)(tests?|__tests__|specs?|e2e|integration-tests)\//i,
   /\.(test|spec|e2e)\.[a-z0-9]+$/i,
@@ -11533,6 +11532,21 @@ function areaFor(config, files) {
   }
   return bestWeight >= total * MIN_AREA_SHARE ? best : void 0;
 }
+function otherAreaCount(config, files, main) {
+  if (!main) return 0;
+  const touched = /* @__PURE__ */ new Set();
+  for (const file of files) {
+    if (isHousekeeping(config, file.path)) continue;
+    const area = config.areas.find(
+      (candidate) => candidate.paths.some((pattern) => globMatches(pattern, file.path))
+    );
+    if (area && area !== main) touched.add(area);
+  }
+  return touched.size;
+}
+function areaLabel(main, others) {
+  return main ? `${main.name}${others > 0 ? ` +${others} more` : ""}` : void 0;
+}
 function isHousekeeping(config, path) {
   if (config.housekeeping.some((pattern) => globMatches(pattern, path))) return true;
   const kind = classifyPath(path);
@@ -11541,38 +11555,9 @@ function isHousekeeping(config, path) {
 function isTestPath(config, path) {
   return TEST_PATTERNS.some((pattern) => pattern.test(path)) || config.tests.some((pattern) => globMatches(pattern, path));
 }
-async function resolveIcon(identityValue, files) {
-  const icon = identityValue?.icon;
-  if (!icon || !identityValue) return void 0;
-  if (/^https:\/\//i.test(icon)) {
-    return { description: identityValue.name, url: icon };
-  }
-  const extension = icon.split(".").pop()?.toLowerCase() ?? "";
-  const contentType = ICON_TYPES[extension];
-  if (!contentType) {
-    warn(`Icon ${icon} must be a png, jpg, gif or webp file.`);
-    return void 0;
-  }
-  try {
-    const data = await files.read(icon.replace(/^\.?\//, ""));
-    if (!data) {
-      warn(`Icon ${icon} was not found in the repository.`);
-      return void 0;
-    }
-    if (data.length > MAX_ICON_BYTES) {
-      warn(`Icon ${icon} is larger than 512 KB; skipped.`);
-      return void 0;
-    }
-    const name = `area-${slug(identityValue.name)}.${extension}`;
-    return {
-      description: identityValue.name,
-      file: { contentType, data, name },
-      url: `attachment://${name}`
-    };
-  } catch (error2) {
-    warn(`Could not load icon ${icon}: ${error2 instanceof Error ? error2.message : String(error2)}`);
-    return void 0;
-  }
+function senderOf(identityValue) {
+  if (!identityValue) return void 0;
+  return { avatar: identityValue.icon, name: identityValue.name };
 }
 function identity(record, where) {
   if (typeof record.name !== "string" || !record.name.trim()) {
@@ -11580,7 +11565,12 @@ function identity(record, where) {
   }
   const color = record.color === void 0 ? void 0 : parseColor(record.color, `${where}.color`);
   if (record.icon !== void 0 && typeof record.icon !== "string") {
-    throw new Error(`${where}.icon must be a path or https URL.`);
+    throw new Error(`${where}.icon must be a public https URL.`);
+  }
+  if (typeof record.icon === "string" && !/^https:[/][/]/i.test(record.icon)) {
+    throw new Error(
+      `${where}.icon must be a public https URL (Discord fetches message avatars itself).`
+    );
   }
   return {
     name: record.name.trim(),
@@ -11615,9 +11605,6 @@ function asRecord(value, where) {
   }
   return value;
 }
-function slug(value) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "icon";
-}
 
 // src/render.ts
 var COMMIT_SUBJECT_LIMIT = 110;
@@ -11639,20 +11626,23 @@ function renderPush(event, enrichment, config, context = { repoConfig: EMPTY_CON
   const spec = {
     accent,
     blocks: [
-      commitsBlock(event, config.maxCommits, Boolean(pull)),
+      commitsBlock(event, config.maxCommits, pull),
       filesBlock(enrichment.files, repoConfig, config.maxFilesPerSection),
       notes.length ? notes.map((note) => `-# \u26A0\uFE0F ${note}`).join("\n") : void 0
     ].filter((block) => Boolean(block)),
     buttons: pushButtons(event, latest, pull),
-    eyebrow: joinParts([context.area?.name, label]),
+    eyebrow: joinParts([
+      areaLabel(context.area, otherAreaCount(repoConfig, enrichment.files, context.area)),
+      label
+    ]),
     facts: factsLine(
       enrichment,
       pull ? void 0 : breakdown,
       testEvidence(pull?.body),
       repoConfig
     ),
-    icon: context.icon ?? avatarIcon(event),
-    authorAvatar: event.sender?.avatarUrl,
+    icon: avatarIcon(event),
+    sender: context.sender,
     meta: metaLine(event),
     summary,
     title
@@ -11670,7 +11660,6 @@ function renderDependencySummary(event, config, reason) {
       eyebrow: "Dependencies",
       facts: `**${plural(event.commits.length, "commit")}** \xB7 ${plural(files.length, "file")} \xB7 ${escapeMarkdown(reason)}`,
       icon: avatarIcon(event),
-      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `\u{1F4E6} Dependency update on ${code(event.refName || "unknown")}`
     },
@@ -11686,7 +11675,6 @@ function renderRefDeleted(event, config) {
       buttons: [{ label: "Repository", url: event.repository.url }],
       facts: `Last commit on it was ${code(shortSha(event.before))}.`,
       icon: avatarIcon(event),
-      authorAvatar: event.sender?.avatarUrl,
       meta: metaLine(event),
       title: `\u{1F5D1}\uFE0F Deleted ${kind} ${code(event.refName || "unknown")}`
     },
@@ -11754,9 +11742,7 @@ function pullFromCommits(event) {
 function factsLine(enrichment, breakdown, tests, repoConfig) {
   const parts = [];
   if (tests) {
-    parts.push(
-      tests.failed ? `\u274C **${formatNumber(tests.failed)}** failed of ${formatNumber(tests.passed + tests.failed)} tests` : `\u2705 **${formatNumber(tests.passed)}** tests passed`
-    );
+    parts.push(testsChip(tests));
   }
   if (!enrichment.fileDetailsUnavailable && enrichment.fileCount > 0) {
     if (enrichment.stats) {
@@ -11779,10 +11765,14 @@ function factsLine(enrichment, breakdown, tests, repoConfig) {
   }
   return parts.length ? parts.join(" \xB7 ") : void 0;
 }
-function commitsBlock(event, maxCommits, isMerge) {
+function commitsBlock(event, maxCommits, pull) {
+  const isMerge = Boolean(pull);
   const commits = meaningfulCommits(event);
   const syncMerges = event.commits.length - commits.length;
-  const listed = isMerge ? commits.filter((commit) => !/^Merge pull request #/.test(commit.message)) : commits;
+  const headline2 = pull?.title ? firstLine(pull.title).toLowerCase() : void 0;
+  const listed = isMerge ? commits.filter(
+    (commit) => !/^Merge pull request #/.test(commit.message) && firstLine(commit.message).toLowerCase() !== headline2
+  ) : commits;
   if (listed.length <= 1) {
     return void 0;
   }
@@ -11883,10 +11873,7 @@ function metaLine(event) {
   ]);
 }
 function avatarIcon(event) {
-  if (isHttpUrl(event.repository.avatarUrl)) {
-    return { description: event.repository.owner, url: event.repository.avatarUrl };
-  }
-  const url = event.sender?.avatarUrl;
+  const url = event.sender?.avatarUrl || event.repository.avatarUrl;
   return isHttpUrl(url) ? { description: event.actor, url } : void 0;
 }
 function pushNotes(event) {
@@ -11944,23 +11931,8 @@ async function buildActivityCard(eventName, payload, context) {
   }
   const result = await cardFor(eventName, payload, context);
   if ("card" in result) {
-    result.card.authorAvatar = actorOf(eventName, payload)?.avatar_url;
   }
   return result;
-}
-function actorOf(eventName, payload) {
-  switch (eventName) {
-    case "pull_request":
-      return payload.pull_request?.user ?? payload.sender;
-    case "pull_request_review":
-      return payload.review?.user ?? payload.sender;
-    case "release":
-      return payload.release?.author ?? payload.sender;
-    case "issues":
-      return payload.action === "closed" ? payload.sender : payload.issue?.user ?? payload.sender;
-    default:
-      return payload.sender;
-  }
 }
 async function cardFor(eventName, payload, context) {
   switch (eventName) {
@@ -12010,7 +11982,7 @@ async function pullRequestCard(payload, context) {
       ) : [],
       buttons: brief ? [{ label: `Pull request #${pr.number}`, url: pr.html_url }] : pullButtons(pr.html_url, pr.number),
       eyebrow: joinParts([
-        area?.name,
+        areaLabel(area, files ? otherAreaCount(context.repoConfig, files, area) : 0),
         parsed.label,
         brief || pr.merged ? void 0 : branchFlow(pr)
       ]),
@@ -12019,7 +11991,8 @@ async function pullRequestCard(payload, context) {
         typeof pr.additions === "number" ? `**+${formatNumber(pr.additions)}** / **\u2212${formatNumber(pr.deletions ?? 0)}**` : void 0,
         typeof pr.changed_files === "number" ? `**${formatNumber(pr.changed_files)}** ${pr.changed_files === 1 ? "file" : "files"}` : void 0
       ]),
-      icon: await iconFor(area, context) ?? fallbackIcon(payload.repository, pr.user ?? payload.sender),
+      sender: senderFor(area, context),
+      icon: userIcon(pr.user ?? payload.sender),
       meta: meta(pr.user ?? payload.sender, payload.repository, pr.updated_at),
       summary: brief ? void 0 : summaryParagraph(pr.body),
       title: `${emoji} ${verb} #${pr.number} \xB7 ${escapeMarkdown(truncate2(parsed.subject, 160))}`
@@ -12049,7 +12022,8 @@ async function reviewCard(payload, context) {
         }
       ],
       eyebrow: joinParts([area?.name, parsed.label]),
-      icon: await iconFor(area, context) ?? fallbackIcon(payload.repository, review.user),
+      sender: senderFor(area, context),
+      icon: userIcon(review.user),
       meta: meta(review.user ?? payload.sender, payload.repository, review.submitted_at),
       summary: summaryParagraph(review.body),
       title: `${approved ? "\u2705 Approved" : "\u270B Changes requested on"} #${pr.number} \xB7 ${escapeMarkdown(truncate2(parsed.subject, 160))}`
@@ -12075,7 +12049,8 @@ async function releaseCard(payload, context) {
         release.prerelease ? "Pre-release" : "Release",
         named ? code(release.tag_name) : void 0
       ]),
-      icon: await iconFor(defaults, context) ?? fallbackIcon(payload.repository, release.author ?? payload.sender),
+      sender: senderFor(defaults, context),
+      icon: userIcon(release.author ?? payload.sender),
       meta: meta(release.author ?? payload.sender, payload.repository, release.published_at),
       summary: (name ?? "").includes(": ") ? softenMarkdown(truncate2((name ?? "").split(/:\s+/).slice(1).join(": "), 240)) : highlights ? void 0 : summaryParagraph(release.body),
       title: named ? `\u{1F680} ${softenMarkdown(truncate2((name ?? "").split(/:\s+/)[0] ?? "", 120))}` : `\u{1F680} Released ${code(release.tag_name)}`
@@ -12111,7 +12086,8 @@ async function workflowRunCard(payload, context) {
         step ? `Failed at **${escapeMarkdown(truncate2(step, 120))}**` : void 0,
         run2.run_attempt && run2.run_attempt > 1 ? `attempt ${run2.run_attempt}` : void 0
       ]),
-      icon: await iconFor(context.repoConfig.default, context) ?? fallbackIcon(payload.repository, payload.sender),
+      sender: senderFor(context.repoConfig.default, context),
+      icon: userIcon(payload.sender),
       meta: meta(payload.sender, payload.repository, run2.updated_at),
       // The commit the run checked out, not the cause: say so, so a merged PR doesn't read as the culprit.
       summary: commit ? `Ran on ${branch} at ${code((run2.head_sha ?? "").slice(0, 7) || "?")}: ${escapeMarkdown(truncate2(commit, 160))}` : void 0,
@@ -12156,7 +12132,8 @@ async function issueCard(payload, context) {
       blocks: [],
       buttons: [{ label: `Issue #${issue.number}`, url: issue.html_url }],
       eyebrow: joinParts([(area ?? context.repoConfig.default)?.name, ...labels]),
-      icon: await iconFor(area, context) ?? fallbackIcon(payload.repository, issue.user),
+      sender: senderFor(area, context),
+      icon: userIcon(issue.user),
       meta: meta(
         action === "closed" ? payload.sender : issue.user,
         payload.repository,
@@ -12224,8 +12201,8 @@ async function pullFiles(number, context) {
     return void 0;
   }
 }
-async function iconFor(identity2, context) {
-  return resolveIcon(identity2 ?? context.repoConfig.default, context.repoFiles);
+function senderFor(identity2, context) {
+  return senderOf(identity2 ?? context.repoConfig.default);
 }
 function pullButtons(url, number) {
   return [
@@ -12239,20 +12216,13 @@ function branchFlow(pr) {
   return `into ${code(base)}`;
 }
 function testsFact(tests) {
-  return tests.failed ? `\u274C **${formatNumber(tests.failed)}** failed of ${formatNumber(tests.passed + tests.failed)} tests` : `\u2705 **${formatNumber(tests.passed)}** tests passed`;
+  return testsChip(tests);
 }
 function meta(user, repository, timestamp, branch) {
   const who = user?.login ? user.html_url ? `[${escapeMarkdown(user.login)}](${user.html_url})` : escapeMarkdown(user.login) : void 0;
   const repo = repository?.full_name ? repository.html_url ? `[${escapeMarkdown(repository.full_name.split("/").pop() ?? repository.full_name)}](${repository.html_url})` : escapeMarkdown(repository.full_name) : void 0;
   const when = unixTime(timestamp);
   return joinParts([who, repo, branch ? code(branch) : void 0, when ? `<t:${when}:R>` : void 0]) ?? "GitHub";
-}
-function fallbackIcon(repository, user) {
-  const owner = repository?.owner;
-  if (isHttpUrl(owner?.avatar_url)) {
-    return { description: owner?.login ?? "owner", url: owner.avatar_url };
-  }
-  return userIcon(user);
 }
 function userIcon(user) {
   return isHttpUrl(user?.avatar_url) ? { description: user?.login ?? "avatar", url: user.avatar_url } : void 0;
@@ -12281,7 +12251,6 @@ var SUPPORTED_EVENTS = [
 function readActionConfig(env = process.env) {
   const githubTokenInput = parseToken(getInput("github-token", env));
   return {
-    authorAvatar: parseBoolean(getInput("author-avatar", env), true),
     avatarUrl: getInput("avatar-url", env),
     configFile: getInput("config-file", env) || ".github/daisytracker.yml",
     color: parseOptionalColor(getInput("color", env)),
@@ -12761,7 +12730,7 @@ async function run(env = process.env, fetchImpl = globalThis.fetch) {
   }
 }
 async function buildPushMessages(event, context) {
-  const { client, config, repoConfig, repoFiles } = context;
+  const { client, config, repoConfig } = context;
   const dependency = shouldSkipDependencyUpdate(event, {
     ignoredActors: config.ignoredActors,
     ignoredBranches: config.ignoredBranches
@@ -12788,9 +12757,9 @@ async function buildPushMessages(event, context) {
       path: file.path
     }))
   );
-  const icon = await resolveIcon(area ?? repoConfig.default, repoFiles);
+  const sender = senderOf(area ?? repoConfig.default);
   const pull = await pullDetails(pullFromCommits(event), client, Boolean(config.githubToken));
-  return renderPush(event, enrichment, config, { area, icon, pull, repoConfig });
+  return renderPush(event, enrichment, config, { area, pull, repoConfig, sender });
 }
 async function buildActivityMessages(eventName, payload, context) {
   const result = await buildActivityCard(eventName, payload, {

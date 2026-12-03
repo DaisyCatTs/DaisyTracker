@@ -26,7 +26,6 @@ export function cloneSinglePayload(): Record<string, unknown> {
 
 export function defaultConfig(overrides: Partial<ActionConfig> = {}): ActionConfig {
   return {
-    authorAvatar: true,
     avatarUrl: "",
     color: undefined,
     configFile: ".github/daisytracker.yml",

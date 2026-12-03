@@ -26,7 +26,7 @@ import {
   loadRepoConfig,
   type RepoConfig,
   type RepoFiles,
-  resolveIcon,
+  senderOf,
 } from "./repo-config";
 import type { ActionConfig, NormalizedPushEvent } from "./types";
 
@@ -117,7 +117,7 @@ export async function buildPushMessages(
   event: NormalizedPushEvent,
   context: BuildContext,
 ): Promise<DiscordWebhookMessage[]> {
-  const { client, config, repoConfig, repoFiles } = context;
+  const { client, config, repoConfig } = context;
   const dependency = shouldSkipDependencyUpdate(event, {
     ignoredActors: config.ignoredActors,
     ignoredBranches: config.ignoredBranches,
@@ -147,9 +147,9 @@ export async function buildPushMessages(
       path: file.path,
     })),
   );
-  const icon = await resolveIcon(area ?? repoConfig.default, repoFiles);
+  const sender = senderOf(area ?? repoConfig.default);
   const pull = await pullDetails(pullFromCommits(event), client, Boolean(config.githubToken));
-  return renderPush(event, enrichment, config, { area, icon, pull, repoConfig });
+  return renderPush(event, enrichment, config, { area, pull, repoConfig, sender });
 }
 
 export async function buildActivityMessages(
