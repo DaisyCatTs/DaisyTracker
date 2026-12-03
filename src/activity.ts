@@ -5,8 +5,9 @@
 import { ACCENTS, type CardButton, type CardSpec } from "./card";
 import { isHttpUrl } from "./components";
 import type { GitHubClient } from "./github-api";
+import { analyzeLanguages, type LanguageBreakdown } from "./languages";
 import { warn } from "./log";
-import { filesBlock, joinParts } from "./render";
+import { filesBlock, joinParts, languageIcon } from "./render";
 import {
   type Area,
   areaFor,
@@ -231,7 +232,7 @@ async function pullRequestCard(
               : undefined,
           ]),
       sender: senderFor(area, context),
-      icon: userIcon(pr.user ?? payload.sender),
+      icon: languageIcon(languagesOf(files)) ?? userIcon(pr.user ?? payload.sender),
       meta: meta(pr.user ?? payload.sender, payload.repository, pr.updated_at),
       summary: brief ? undefined : summaryParagraph(pr.body),
       title: `${emoji} ${verb} #${pr.number} · ${escapeMarkdown(truncate(parsed.subject, 160))}`,
@@ -267,7 +268,7 @@ async function reviewCard(
       ],
       eyebrow: joinParts([area?.name, parsed.label]),
       sender: senderFor(area, context),
-      icon: userIcon(review.user),
+      icon: languageIcon(languagesOf(files)) ?? userIcon(review.user),
       meta: meta(review.user ?? payload.sender, payload.repository, review.submitted_at),
       summary: summaryParagraph(review.body),
       title: `${approved ? "✅ Approved" : "✋ Changes requested on"} #${pr.number} · ${escapeMarkdown(truncate(parsed.subject, 160))}`,
@@ -553,6 +554,10 @@ function userIcon(user: User | undefined): CardIcon | undefined {
   return isHttpUrl(user?.avatar_url)
     ? { description: user?.login ?? "avatar", url: user.avatar_url }
     : undefined;
+}
+
+function languagesOf(files: ChangedFile[] | undefined): LanguageBreakdown | undefined {
+  return files?.length ? analyzeLanguages(files.map(withChanges)) : undefined;
 }
 
 function withChanges(file: ChangedFile): { changes?: number; path: string } {

@@ -118,7 +118,10 @@ describe("pull_request", () => {
       avatar: "https://cdn.example/broadcast.png",
       name: "Evvect Broadcast",
     });
-    expect(spec.icon?.url).toBe("https://avatars.githubusercontent.com/u/1");
+    expect(spec.icon).toEqual({
+      description: "Rust",
+      url: "https://raw.githubusercontent.com/DaisyCatTs/DaisyTracker/master/assets/languages/rust.png",
+    });
     expect(buttonsOf(message).map(([label]) => label)).toEqual(["Pull request #419", "Files"]);
   });
 

@@ -147,7 +147,7 @@ describe("renderPush: merged pull request", () => {
 });
 
 describe("renderPush: who and what", () => {
-  test("posts as the product area, with the author as the thumbnail", async () => {
+  test("posts as the product area, with the main language logo as the thumbnail", async () => {
     const event = await fixtureEvent("push.single.json");
     const message = only(
       renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig(), {
@@ -158,7 +158,9 @@ describe("renderPush: who and what", () => {
     );
     expect(message.username).toBe("Evvect tooling");
     expect(message.avatar_url).toBe("https://cdn.example/evvect.png");
-    expect(headerOf(message).accessory?.media.url).toBe("https://github.com/DaisyCatTs.png");
+    expect(headerOf(message).accessory?.media.url).toBe(
+      "https://raw.githubusercontent.com/DaisyCatTs/DaisyTracker/master/assets/languages/typescript.png",
+    );
     expect(allText(message)).toContain("-# Evvect tooling · Feature");
   });
 
@@ -167,6 +169,17 @@ describe("renderPush: who and what", () => {
     const message = only(renderPush(event, enrichmentOf(MERGE_FILES), defaultConfig()));
     expect(message.username).toBeUndefined();
     expect(message.avatar_url).toBeUndefined();
+    expect(headerOf(message).accessory?.media.url).toBe(
+      "https://raw.githubusercontent.com/DaisyCatTs/DaisyTracker/master/assets/languages/typescript.png",
+    );
+  });
+
+  test("falls back to the author avatar when no language is detected", async () => {
+    const event = await fixtureEvent("push.single.json");
+    const files: ChangedFile[] = [
+      { additions: 3, deletions: 1, path: "assets/blob.unknownext", status: "modified" },
+    ];
+    const message = only(renderPush(event, enrichmentOf(files), defaultConfig()));
     expect(headerOf(message).accessory?.media.url).toBe("https://github.com/DaisyCatTs.png");
   });
 

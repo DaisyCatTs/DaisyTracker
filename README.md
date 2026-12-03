@@ -126,7 +126,8 @@ card has the same shape, so a channel reads like a product feed:
   `🔀 Merged #419 · Station-tune sets one Broadcast station's buffer settings`
 - what it means: the first paragraph of the pull request (or commit body), trimmed to
   whole sentences
-- who, where and a live relative time, with the author's avatar as the thumbnail; with a
+- who, where and a live relative time, with the logo of the main language as the thumbnail (the
+  author's avatar when no language is detected); with a
   [repository config](#repository-config) the card is posted as the product (sender name and icon)
 - one facts line: `✅ 186 tests passed · +403 / −16 · 5 files · TypeScript, Shell`
 - real changes biggest first, tests listed apart, and lockfiles, generated files and your
@@ -159,7 +160,8 @@ follow-up cards (up to `max-messages`) instead of being cut off.
 An optional `.github/daisytracker.yml` (path set by `config-file`) is read from the
 repository at the reported commit, so private repositories need no extra secret. It lets
 each card be **posted as the product it is about**: the message's sender name and avatar
-become the product area, while the card's thumbnail stays the author's avatar.
+become the product area, while the card's thumbnail stays the main language's logo (the author's
+avatar when no language is detected).
 
 ```yaml
 default:                      # who posts cards that touch no listed area

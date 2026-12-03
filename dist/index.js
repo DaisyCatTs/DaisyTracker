@@ -7783,25 +7783,6 @@ function stripMarkdown(value) {
   return value.replace(/[*_`~#]/g, "");
 }
 
-// src/log.ts
-function info(message2) {
-  console.log(message2);
-}
-function warn(message2) {
-  console.warn(`::warning::${escapeCommandData(message2)}`);
-}
-function mask(value) {
-  if (value) {
-    console.log(`::add-mask::${escapeCommandData(value)}`);
-  }
-}
-function error(message2) {
-  console.error(`::error::${escapeCommandData(message2)}`);
-}
-function escapeCommandData(value) {
-  return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-}
-
 // src/language-data.ts
 var LANGUAGES = [
   { color: 15523518, name: "Roff", type: "markup" },
@@ -10937,6 +10918,9 @@ function interpreterFromShebang(line) {
   const withoutVersion = program.replace(/[\d.]+$/, "");
   return own(INTERPRETERS, withoutVersion) !== void 0 ? withoutVersion : void 0;
 }
+function languageIconUrl(language) {
+  return language.icon ? `https://raw.githubusercontent.com/DaisyCatTs/DaisyTracker/master/assets/languages/${language.icon}.png` : void 0;
+}
 function pickWithContext(candidates, context) {
   if (candidates.length <= 1) {
     return candidates[0];
@@ -11001,6 +10985,25 @@ function normalizePath(path) {
 }
 function basename(path) {
   return path.split("/").pop() || path;
+}
+
+// src/log.ts
+function info(message2) {
+  console.log(message2);
+}
+function warn(message2) {
+  console.warn(`::warning::${escapeCommandData(message2)}`);
+}
+function mask(value) {
+  if (value) {
+    console.log(`::add-mask::${escapeCommandData(value)}`);
+  }
+}
+function error(message2) {
+  console.error(`::error::${escapeCommandData(message2)}`);
+}
+function escapeCommandData(value) {
+  return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
 
 // src/github-api.ts
@@ -11649,7 +11652,7 @@ function renderPush(event, enrichment, config, context = { repoConfig: EMPTY_CON
       testEvidence(pull?.body),
       repoConfig
     ),
-    icon: avatarIcon(event),
+    icon: languageIcon(breakdown) ?? avatarIcon(event),
     sender: context.sender,
     meta: metaLine(event),
     summary,
@@ -11894,6 +11897,12 @@ function metaLine(event) {
     when ? `<t:${when}:R>` : void 0
   ]);
 }
+function languageIcon(breakdown) {
+  const primary = breakdown?.primary;
+  if (!primary || primary === UNKNOWN_LANGUAGE) return void 0;
+  const url = languageIconUrl(primary);
+  return url ? { description: primary.name, url } : void 0;
+}
 function avatarIcon(event) {
   const url = event.sender?.avatarUrl || event.repository.avatarUrl;
   return isHttpUrl(url) ? { description: event.actor, url } : void 0;
@@ -12014,7 +12023,7 @@ async function pullRequestCard(payload, context) {
         typeof pr.changed_files === "number" ? `**${formatNumber(pr.changed_files)}** ${pr.changed_files === 1 ? "file" : "files"}` : void 0
       ]),
       sender: senderFor(area, context),
-      icon: userIcon(pr.user ?? payload.sender),
+      icon: languageIcon(languagesOf(files)) ?? userIcon(pr.user ?? payload.sender),
       meta: meta(pr.user ?? payload.sender, payload.repository, pr.updated_at),
       summary: brief ? void 0 : summaryParagraph(pr.body),
       title: `${emoji} ${verb} #${pr.number} \xB7 ${escapeMarkdown(truncate2(parsed.subject, 160))}`
@@ -12045,7 +12054,7 @@ async function reviewCard(payload, context) {
       ],
       eyebrow: joinParts([area?.name, parsed.label]),
       sender: senderFor(area, context),
-      icon: userIcon(review.user),
+      icon: languageIcon(languagesOf(files)) ?? userIcon(review.user),
       meta: meta(review.user ?? payload.sender, payload.repository, review.submitted_at),
       summary: summaryParagraph(review.body),
       title: `${approved ? "\u2705 Approved" : "\u270B Changes requested on"} #${pr.number} \xB7 ${escapeMarkdown(truncate2(parsed.subject, 160))}`
@@ -12248,6 +12257,9 @@ function meta(user, repository, timestamp, branch) {
 }
 function userIcon(user) {
   return isHttpUrl(user?.avatar_url) ? { description: user?.login ?? "avatar", url: user.avatar_url } : void 0;
+}
+function languagesOf(files) {
+  return files?.length ? analyzeLanguages(files.map(withChanges)) : void 0;
 }
 function withChanges(file) {
   return {

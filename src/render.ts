@@ -7,7 +7,12 @@ import { ACCENTS, type CardButton, type CardSender, type CardSpec, renderCard } 
 import type { DiscordWebhookMessage } from "./components";
 import { isHttpUrl } from "./components";
 import { filesFromCommits } from "./github-api";
-import { analyzeLanguages, type LanguageBreakdown, UNKNOWN_LANGUAGE } from "./languages";
+import {
+  analyzeLanguages,
+  type LanguageBreakdown,
+  languageIconUrl,
+  UNKNOWN_LANGUAGE,
+} from "./languages";
 import {
   type Area,
   areaLabel,
@@ -101,7 +106,7 @@ export function renderPush(
       testEvidence(pull?.body),
       repoConfig,
     ),
-    icon: avatarIcon(event),
+    icon: languageIcon(breakdown) ?? avatarIcon(event),
     sender: context.sender,
     meta: metaLine(event),
     summary,
@@ -426,6 +431,17 @@ function metaLine(event: NormalizedPushEvent): string {
     code(event.refName || "unknown"),
     when ? `<t:${when}:R>` : undefined,
   ]) as string;
+}
+
+/**
+ * The card thumbnail: the logo of the main language of the change, when linguist detection finds
+ * one that has a logo. Cards without a language (issues, tags) fall back to the author avatar.
+ */
+export function languageIcon(breakdown: LanguageBreakdown | undefined): CardIcon | undefined {
+  const primary = breakdown?.primary;
+  if (!primary || primary === UNKNOWN_LANGUAGE) return undefined;
+  const url = languageIconUrl(primary);
+  return url ? { description: primary.name, url } : undefined;
 }
 
 /** The person who pushed; the product shows as the message's sender instead. */
