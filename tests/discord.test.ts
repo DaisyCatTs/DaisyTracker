@@ -258,3 +258,20 @@ describe("redaction", () => {
     expect(form.get("files[0]")).toBeInstanceOf(Blob);
   });
 });
+
+describe("sender avatar check", () => {
+  test("reports whether Discord fetched an avatar override", async () => {
+    const message = { ...card(), avatar_url: "https://cdn.example/a.png" };
+    const fetched = recorder([() => jsonResponse({ author: { avatar: "abc123" }, id: "1" })]);
+    const [ok] = await sendDiscordMessages(WEBHOOK_URL, [message], { fetch: fetched.fetch });
+    expect(ok?.avatarFetched).toBe(true);
+
+    const dropped = recorder([() => jsonResponse({ author: { avatar: null }, id: "2" })]);
+    const [bad] = await sendDiscordMessages(WEBHOOK_URL, [message], { fetch: dropped.fetch });
+    expect(bad?.avatarFetched).toBe(false);
+
+    const plain = recorder([() => jsonResponse({ author: { avatar: null }, id: "3" })]);
+    const [none] = await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch: plain.fetch });
+    expect(none?.avatarFetched).toBeUndefined();
+  });
+});

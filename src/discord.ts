@@ -11,6 +11,11 @@ export interface SendOptions {
 }
 
 export interface DeliveredMessage {
+  /**
+   * For a message sent with avatar_url: whether Discord fetched it. Discord silently falls back
+   * to the default avatar when it cannot, and its reply carries no avatar hash then.
+   */
+  avatarFetched?: boolean;
   channelId?: string;
   components: number;
   flags?: number;
@@ -196,8 +201,19 @@ async function deliveredMessage(
 ): Promise<DeliveredMessage> {
   const components = countComponents(message.components);
   try {
-    const data = (await response.json()) as { channel_id?: string; flags?: number; id?: string };
-    return { channelId: data.channel_id, components, flags: data.flags, id: data.id };
+    const data = (await response.json()) as {
+      author?: { avatar?: string | null };
+      channel_id?: string;
+      flags?: number;
+      id?: string;
+    };
+    return {
+      ...(message.avatar_url ? { avatarFetched: Boolean(data.author?.avatar) } : {}),
+      channelId: data.channel_id,
+      components,
+      flags: data.flags,
+      id: data.id,
+    };
   } catch {
     return { components };
   }

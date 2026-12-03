@@ -12485,7 +12485,13 @@ async function deliveredMessage(response, message2) {
   const components = countComponents(message2.components);
   try {
     const data = await response.json();
-    return { channelId: data.channel_id, components, flags: data.flags, id: data.id };
+    return {
+      ...message2.avatar_url ? { avatarFetched: Boolean(data.author?.avatar) } : {},
+      channelId: data.channel_id,
+      components,
+      flags: data.flags,
+      id: data.id
+    };
   } catch {
     return { components };
   }
@@ -12722,10 +12728,17 @@ async function run(env = process.env, fetchImpl = globalThis.fetch) {
       redactValues: [config.githubToken],
       threadId: config.threadId
     });
-    for (const message2 of delivered) {
+    for (const [index, message2] of delivered.entries()) {
       info(
         `Discord accepted message ${message2.id ?? "(no id)"}: Components V2, ${message2.components} components.`
       );
+      if (message2.avatarFetched === false) {
+        warn(
+          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url}; the message shows the default avatar. Host the icon where Discord can fetch it quickly (jsDelivr works; raw.githubusercontent.com does not).`
+        );
+      } else if (message2.avatarFetched) {
+        info(`Sender avatar fetched by Discord: ${messages[index]?.avatar_url}`);
+      }
     }
   } catch (error2) {
     const failOnError = config?.failOnError ?? shouldFailOnError(env);

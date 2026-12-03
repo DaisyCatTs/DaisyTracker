@@ -97,10 +97,17 @@ export async function run(
       redactValues: [config.githubToken],
       threadId: config.threadId,
     });
-    for (const message of delivered) {
+    for (const [index, message] of delivered.entries()) {
       info(
         `Discord accepted message ${message.id ?? "(no id)"}: Components V2, ${message.components} components.`,
       );
+      if (message.avatarFetched === false) {
+        warn(
+          `Discord could not fetch the sender avatar ${messages[index]?.avatar_url}; the message shows the default avatar. Host the icon where Discord can fetch it quickly (jsDelivr works; raw.githubusercontent.com does not).`,
+        );
+      } else if (message.avatarFetched) {
+        info(`Sender avatar fetched by Discord: ${messages[index]?.avatar_url}`);
+      }
     }
   } catch (error) {
     const failOnError = config?.failOnError ?? shouldFailOnError(env);
