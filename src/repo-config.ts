@@ -195,7 +195,21 @@ export function isTestPath(config: RepoConfig, path: string): boolean {
 /** The name and avatar a card is posted as: the product area, or the default. */
 export function senderOf(identityValue: Omit<Area, "paths"> | undefined): CardSender | undefined {
   if (!identityValue) return undefined;
-  return { avatar: identityValue.icon, name: identityValue.name };
+  return { avatar: avatarUrl(identityValue.icon), name: identityValue.name };
+}
+
+/**
+ * Discord silently drops webhook avatars it cannot fetch, and it does not fetch from
+ * raw.githubusercontent.com (tested 3 Dec 2026: the message falls back to the default avatar).
+ * The same file through jsDelivr's GitHub CDN works, so raw GitHub URLs are rewritten to it.
+ */
+export function avatarUrl(url: string | undefined): string | undefined {
+  const match = url?.match(
+    /^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i,
+  );
+  if (!match) return url;
+  const [, owner, repo, ref, path] = match;
+  return `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${ref}/${path}`;
 }
 
 function identity(record: Record<string, unknown>, where: string): Omit<Area, "paths"> {

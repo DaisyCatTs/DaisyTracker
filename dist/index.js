@@ -11557,7 +11557,15 @@ function isTestPath(config, path) {
 }
 function senderOf(identityValue) {
   if (!identityValue) return void 0;
-  return { avatar: identityValue.icon, name: identityValue.name };
+  return { avatar: avatarUrl(identityValue.icon), name: identityValue.name };
+}
+function avatarUrl(url) {
+  const match = url?.match(
+    /^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i
+  );
+  if (!match) return url;
+  const [, owner, repo, ref, path] = match;
+  return `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${ref}/${path}`;
 }
 function identity(record, where) {
   if (typeof record.name !== "string" || !record.name.trim()) {

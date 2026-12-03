@@ -177,7 +177,7 @@ tests: ["e2e/**"]                             # extra test paths
 
 An area must own at least a quarter of the changed lines, otherwise `default` posts the
 card; a change that also touches other areas reads `Evvect Playout +2 more`. The
-`username` and `avatar-url` inputs still win when set. A missing file is fine; a broken
+`username` and `avatar-url` inputs still win when set. Discord silently drops avatars it cannot fetch and does not fetch from `raw.githubusercontent.com`, so DaisyTracker serves raw GitHub icon URLs through jsDelivr (`cdn.jsdelivr.net/gh/<owner>/<repo>@<ref>/<path>`). A missing file is fine; a broken
 one is reported as a warning and ignored.
 
 ## Events

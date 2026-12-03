@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   areaFor,
   areaLabel,
+  avatarUrl,
   EMPTY_CONFIG,
   isHousekeeping,
   isTestPath,
@@ -159,5 +160,19 @@ describe("area labels", () => {
     expect(areaLabel(main, otherAreaCount(config, files, main))).toBe("Playout +2 more");
     expect(areaLabel(main, 0)).toBe("Playout");
     expect(areaLabel(undefined, 3)).toBeUndefined();
+  });
+});
+
+describe("avatarUrl", () => {
+  test("rewrites raw GitHub URLs to jsDelivr, which Discord can fetch", () => {
+    expect(
+      avatarUrl(
+        "https://raw.githubusercontent.com/DaisyCatTs/DaisyTracker/v2.3.1/assets/brands/evvect/playout.png",
+      ),
+    ).toBe(
+      "https://cdn.jsdelivr.net/gh/DaisyCatTs/DaisyTracker@v2.3.1/assets/brands/evvect/playout.png",
+    );
+    expect(avatarUrl("https://cdn.example/a.png")).toBe("https://cdn.example/a.png");
+    expect(avatarUrl(undefined)).toBeUndefined();
   });
 });
