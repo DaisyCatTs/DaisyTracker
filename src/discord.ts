@@ -25,6 +25,8 @@ export interface DeliveredMessage {
 const DEFAULT_MAX_ATTEMPTS = 4;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RETRY_DELAY_MS = 30_000;
+const AVATAR_WARM_TIMEOUT_MS = 5_000;
+const AVATAR_RETRY_DELAY_MS = 1_500;
 
 /**
  * Sends Components V2 messages through a webhook, in order.
@@ -56,9 +58,22 @@ export async function sendDiscordMessages(
     }
 
     const body = threadId ? { ...message, thread_name: undefined } : message;
+    const fetchImpl = options.fetch ?? globalThis.fetch;
     let result: Awaited<ReturnType<typeof sendWithRetry>>;
     try {
+      await warmAvatar(fetchImpl, body.avatar_url);
       result = await sendWithRetry(webhookUrl, body, { ...options, sleep, threadId });
+
+      // Discord gives up on a slow avatar host and shows the default avatar; the reply says so.
+      // The avatar of a sent message cannot be changed, so replace the message once, now that
+      // the icon's CDN edge is warm. Not for a new forum thread: deleting its first message
+      // would leave the thread empty.
+      if (result.message.avatarFetched === false && result.message.id && !body.thread_name) {
+        await deleteMessage(fetchImpl, webhookUrl, result.message.id, threadId);
+        await sleep(AVATAR_RETRY_DELAY_MS);
+        await warmAvatar(fetchImpl, body.avatar_url);
+        result = await sendWithRetry(webhookUrl, body, { ...options, sleep, threadId });
+      }
     } catch (error) {
       throw withDelivered(error, delivered);
     }
@@ -148,6 +163,36 @@ async function sendWithRetry(
       kind: "delivery",
       retryable,
     });
+  }
+}
+
+/** Fetches the avatar once so the CDN edge is warm when Discord asks for it. */
+async function warmAvatar(fetchImpl: typeof fetch, url: string | undefined): Promise<void> {
+  if (!url) return;
+  try {
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(AVATAR_WARM_TIMEOUT_MS) });
+    await response.arrayBuffer();
+  } catch {
+    // Warming is best effort; Discord may still fetch it.
+  }
+}
+
+async function deleteMessage(
+  fetchImpl: typeof fetch,
+  webhookUrl: string,
+  messageId: string,
+  threadId: string | undefined,
+): Promise<void> {
+  const url = new URL(`${webhookUrl.replace(/\/$/, "")}/messages/${messageId}`);
+  if (threadId) url.searchParams.set("thread_id", threadId);
+  try {
+    const response = await fetchImpl(url.toString(), {
+      method: "DELETE",
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    await response.body?.cancel().catch(() => undefined);
+  } catch {
+    // If the delete fails the repost still goes out; a duplicate beats a missing card.
   }
 }
 

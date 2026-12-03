@@ -12357,6 +12357,8 @@ function parseOptionalColor(value) {
 var DEFAULT_MAX_ATTEMPTS2 = 4;
 var DEFAULT_TIMEOUT_MS2 = 15e3;
 var MAX_RETRY_DELAY_MS2 = 3e4;
+var AVATAR_WARM_TIMEOUT_MS = 5e3;
+var AVATAR_RETRY_DELAY_MS = 1500;
 async function sendDiscordMessages(webhookUrl, messages, options = {}) {
   validateWebhookUrl(webhookUrl);
   for (const message2 of messages) {
@@ -12371,9 +12373,17 @@ async function sendDiscordMessages(webhookUrl, messages, options = {}) {
       await sleep(waitBeforeNext);
     }
     const body = threadId ? { ...message2, thread_name: void 0 } : message2;
+    const fetchImpl = options.fetch ?? globalThis.fetch;
     let result;
     try {
+      await warmAvatar(fetchImpl, body.avatar_url);
       result = await sendWithRetry(webhookUrl, body, { ...options, sleep, threadId });
+      if (result.message.avatarFetched === false && result.message.id && !body.thread_name) {
+        await deleteMessage(fetchImpl, webhookUrl, result.message.id, threadId);
+        await sleep(AVATAR_RETRY_DELAY_MS);
+        await warmAvatar(fetchImpl, body.avatar_url);
+        result = await sendWithRetry(webhookUrl, body, { ...options, sleep, threadId });
+      }
     } catch (error2) {
       throw withDelivered(error2, delivered);
     }
@@ -12442,6 +12452,26 @@ async function sendWithRetry(webhookUrl, message2, options) {
       kind: "delivery",
       retryable
     });
+  }
+}
+async function warmAvatar(fetchImpl, url) {
+  if (!url) return;
+  try {
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(AVATAR_WARM_TIMEOUT_MS) });
+    await response.arrayBuffer();
+  } catch {
+  }
+}
+async function deleteMessage(fetchImpl, webhookUrl, messageId, threadId) {
+  const url = new URL(`${webhookUrl.replace(/\/$/, "")}/messages/${messageId}`);
+  if (threadId) url.searchParams.set("thread_id", threadId);
+  try {
+    const response = await fetchImpl(url.toString(), {
+      method: "DELETE",
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS2)
+    });
+    await response.body?.cancel().catch(() => void 0);
+  } catch {
   }
 }
 function requestBody(message2) {

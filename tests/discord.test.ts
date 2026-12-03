@@ -17,13 +17,19 @@ type Call = { body: Record<string, unknown>; url: string };
 
 function recorder(responses: Array<() => Response>) {
   const calls: Call[] = [];
+  const other: Array<{ method: string; url: string }> = [];
   const fetchMock = async (url: string | URL | Request, init?: RequestInit) => {
+    // Avatar warm-ups (GET) and message deletes are tracked apart from webhook posts.
+    if ((init?.method ?? "GET") !== "POST") {
+      other.push({ method: init?.method ?? "GET", url: String(url) });
+      return new Response(null, { status: 204 });
+    }
     calls.push({ body: JSON.parse(String(init?.body)), url: String(url) });
     const next = responses[Math.min(calls.length - 1, responses.length - 1)];
     if (!next) throw new Error("no response configured");
     return next();
   };
-  return { calls, fetch: fetchMock as unknown as typeof fetch };
+  return { calls, fetch: fetchMock as unknown as typeof fetch, other };
 }
 
 const ok =
@@ -266,12 +272,47 @@ describe("sender avatar check", () => {
     const [ok] = await sendDiscordMessages(WEBHOOK_URL, [message], { fetch: fetched.fetch });
     expect(ok?.avatarFetched).toBe(true);
 
+    // Dropped twice: replaced once, then kept with the warning flag.
     const dropped = recorder([() => jsonResponse({ author: { avatar: null }, id: "2" })]);
-    const [bad] = await sendDiscordMessages(WEBHOOK_URL, [message], { fetch: dropped.fetch });
+    const [bad] = await sendDiscordMessages(WEBHOOK_URL, [message], {
+      fetch: dropped.fetch,
+      sleep: noSleep,
+    });
     expect(bad?.avatarFetched).toBe(false);
+    expect(dropped.calls).toHaveLength(2);
+    expect(dropped.other.filter((call) => call.method === "DELETE")).toEqual([
+      { method: "DELETE", url: `${WEBHOOK_URL}/messages/2` },
+    ]);
 
     const plain = recorder([() => jsonResponse({ author: { avatar: null }, id: "3" })]);
     const [none] = await sendDiscordMessages(WEBHOOK_URL, [card()], { fetch: plain.fetch });
     expect(none?.avatarFetched).toBeUndefined();
+  });
+});
+
+describe("sender avatar retry", () => {
+  test("warms the icon, then replaces a message whose avatar Discord dropped", async () => {
+    const message = { ...card(), avatar_url: "https://cdn.example/a.png" };
+    const flaky = recorder([
+      () => jsonResponse({ author: { avatar: null }, id: "10" }),
+      () => jsonResponse({ author: { avatar: "hash" }, id: "11" }),
+    ]);
+    const [result] = await sendDiscordMessages(WEBHOOK_URL, [message], {
+      fetch: flaky.fetch,
+      sleep: noSleep,
+    });
+    expect(result).toMatchObject({ avatarFetched: true, id: "11" });
+    expect(flaky.other.map((call) => call.method)).toEqual(["GET", "DELETE", "GET"]);
+    expect(flaky.other[0]?.url).toBe("https://cdn.example/a.png");
+  });
+
+  test("never deletes the first message of a new forum thread", async () => {
+    const message = { ...card("a", "Pushes"), avatar_url: "https://cdn.example/a.png" };
+    const flaky = recorder([
+      () => jsonResponse({ author: { avatar: null }, channel_id: "t", id: "1" }),
+    ]);
+    await sendDiscordMessages(WEBHOOK_URL, [message], { fetch: flaky.fetch, sleep: noSleep });
+    expect(flaky.calls).toHaveLength(1);
+    expect(flaky.other.some((call) => call.method === "DELETE")).toBe(false);
   });
 });
