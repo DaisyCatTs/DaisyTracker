@@ -181,9 +181,13 @@ export function areaLabel(main: Area | undefined, others: number): string | unde
 /** Lockfiles, generated and vendored files, plus the repository's own housekeeping globs. */
 export function isHousekeeping(config: RepoConfig, path: string): boolean {
   if (config.housekeeping.some((pattern) => globMatches(pattern, path))) return true;
-  const kind = classifyPath(path);
-  return kind === "generated" || kind === "vendored";
+  // Only machine-made files. Linguist's "vendored" list also covers .github/, docs and CI
+  // config, which are real changes, so it is not used here.
+  return classifyPath(path) === "generated" || BUNDLED_PATHS.test(path);
 }
+
+/** Installed or bundled third-party code committed by tooling. */
+const BUNDLED_PATHS = /(^|\/)(node_modules|bower_components)\//;
 
 export function isTestPath(config: RepoConfig, path: string): boolean {
   return (

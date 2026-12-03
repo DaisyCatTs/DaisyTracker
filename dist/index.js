@@ -11549,9 +11549,9 @@ function areaLabel(main, others) {
 }
 function isHousekeeping(config, path) {
   if (config.housekeeping.some((pattern) => globMatches(pattern, path))) return true;
-  const kind = classifyPath(path);
-  return kind === "generated" || kind === "vendored";
+  return classifyPath(path) === "generated" || BUNDLED_PATHS.test(path);
 }
+var BUNDLED_PATHS = /(^|\/)(node_modules|bower_components)\//;
 function isTestPath(config, path) {
   return TEST_PATTERNS.some((pattern) => pattern.test(path)) || config.tests.some((pattern) => globMatches(pattern, path));
 }
@@ -11758,9 +11758,8 @@ function factsLine(enrichment, breakdown, tests, repoConfig) {
         `**+${formatNumber(enrichment.stats.additions)}** / **\u2212${formatNumber(enrichment.stats.deletions)}**`
       );
     }
-    const housekeeping = enrichment.files.filter(
-      (file) => isHousekeeping(repoConfig, file.path)
-    ).length;
+    const counted = enrichment.files.filter((file) => isHousekeeping(repoConfig, file.path)).length;
+    const housekeeping = counted === enrichment.fileCount ? 0 : counted;
     const real = enrichment.fileCount - housekeeping;
     const capped = enrichment.fileCountCapped ? "+" : "";
     parts.push(
@@ -11826,21 +11825,36 @@ function filesBlock(files, repoConfig, maxPerGroup) {
     for (const file of sorted.slice(0, cap)) lines.push(formatFile(file));
     if (group2.length > cap) lines.push(`-# and ${formatNumber(group2.length - cap)} more`);
   };
+  if (changes.length === 0 && tests.length === 0) {
+    group("Changes", housekeeping);
+    return lines.join("\n");
+  }
   group("Changes", changes);
   group("Tests", tests);
   if (housekeeping.length > 0) {
-    const counts = /* @__PURE__ */ new Map();
-    for (const file of housekeeping) {
-      const name = file.path.split("/").pop() ?? file.path;
-      counts.set(name, (counts.get(name) ?? 0) + 1);
-    }
-    const distinct = [...counts.entries()];
-    const names = distinct.slice(0, 3).map(([name, count]) => `${code(name)}${count > 1 ? ` \xD7${count}` : ""}`).join(", ");
-    const hidden = distinct.slice(3).reduce((sum, [, count]) => sum + count, 0);
-    const more = hidden > 0 ? ` and ${hidden} more` : "";
-    lines.push(`-# +${plural(housekeeping.length, "housekeeping file")}: ${names}${more}`);
+    const names = uniqueSuffixes(housekeeping.map((file) => file.path));
+    const shown = names.slice(0, 3).map(code).join(", ");
+    const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
+    lines.push(`-# +${plural(housekeeping.length, "housekeeping file")}: ${shown}${more}`);
   }
   return lines.join("\n");
+}
+function uniqueSuffixes(paths) {
+  const parts = paths.map((path) => path.split("/"));
+  const depth = parts.map(() => 1);
+  for (let changed = true; changed; ) {
+    changed = false;
+    const names = parts.map((segments, index) => segments.slice(-(depth[index] ?? 1)).join("/"));
+    names.forEach((name, index) => {
+      const clash = names.some((other, otherIndex) => otherIndex !== index && other === name);
+      const segments = parts[index] ?? [];
+      if (clash && (depth[index] ?? 1) < segments.length) {
+        depth[index] = (depth[index] ?? 1) + 1;
+        changed = true;
+      }
+    });
+  }
+  return parts.map((segments, index) => segments.slice(-(depth[index] ?? 1)).join("/"));
 }
 function formatFile(file) {
   const path = file.status === "renamed" && file.previousPath ? `${code(shortPath(file.previousPath))} \u2192 ${code(shortPath(file.path))}` : code(shortPath(file.path));
@@ -12127,7 +12141,7 @@ async function issueCard(payload, context) {
   } else if (action === "reopened") {
     [emoji, verb, accent] = ["\u{1F501}", "Reopened issue", ACCENTS.issue];
   } else if (action === "closed") {
-    [emoji, verb, accent] = issue.state_reason === "not_planned" ? ["\u2716\uFE0F", "Closed as not planned", ACCENTS.closed] : ["\u2714\uFE0F", "Closed as completed", ACCENTS.merged];
+    [emoji, verb, accent] = issue.state_reason === "not_planned" ? ["\u2716\uFE0F", "Closed as not planned", ACCENTS.closed] : ["\u2705", "Closed as completed", ACCENTS.merged];
   } else {
     return { skip: `issues ${action} is not reported` };
   }

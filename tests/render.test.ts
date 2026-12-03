@@ -14,6 +14,7 @@ import {
   renderPush,
   renderRefDeleted,
   shortPath,
+  uniqueSuffixes,
 } from "../src/render";
 import { EMPTY_CONFIG, parseRepoConfig } from "../src/repo-config";
 import type { ChangedFile } from "../src/types";
@@ -462,3 +463,51 @@ function headerOf(message: DiscordWebhookMessage): {
   const card = message.components[0] as unknown as { components: unknown[] };
   return card.components[0] as { accessory?: { media: { url: string } }; type: number };
 }
+
+describe("housekeeping regressions (#431)", () => {
+  /** #431 exactly: the DaisyTracker config and workflow, which are the change. */
+  const PR_431: ChangedFile[] = [
+    { additions: 76, deletions: 0, path: ".github/daisytracker.yml", status: "added" },
+    { additions: 22, deletions: 5, path: ".github/workflows/daisytracker.yml", status: "modified" },
+  ];
+
+  test("config and workflow files are real changes, never housekeeping", async () => {
+    const event = await fixtureEvent("push.single.json");
+    const text = allText(only(renderPush(event, enrichmentOf(PR_431), defaultConfig())));
+    expect(text).toContain("**+98** / **−5** · **2** files");
+    expect(text).not.toContain("housekeeping");
+    expect(text).toContain("`.github/daisytracker.yml` +76 · new");
+    expect(text).toContain("`.github/workflows/daisytracker.yml` +22 −5");
+  });
+
+  test("a lockfile-only push lists the lockfiles as its changes", async () => {
+    const event = await fixtureEvent("push.single.json");
+    const text = allText(
+      only(
+        renderPush(
+          event,
+          enrichmentOf([
+            { additions: 40, deletions: 38, path: "Cargo.lock", status: "modified" },
+            { additions: 9, deletions: 9, path: "apps/playout/Cargo.lock", status: "modified" },
+          ]),
+          defaultConfig(),
+        ),
+      ),
+    );
+    expect(text).toContain("**2** files");
+    expect(text).toContain("**Changes**\n`Cargo.lock` +40 −38\n`apps/playout/Cargo.lock` +9 −9");
+    expect(text).not.toContain("housekeeping");
+  });
+
+  test("different housekeeping paths with one name stay apart", () => {
+    expect(uniqueSuffixes(["Cargo.lock", "apps/playout/Cargo.lock", "web/bun.lock"])).toEqual([
+      "Cargo.lock",
+      "playout/Cargo.lock",
+      "bun.lock",
+    ]);
+    expect(uniqueSuffixes(["a/x/Cargo.lock", "b/x/Cargo.lock"])).toEqual([
+      "a/x/Cargo.lock",
+      "b/x/Cargo.lock",
+    ]);
+  });
+});

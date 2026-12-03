@@ -238,9 +238,9 @@ function factsLine(
       );
     }
     // Count real files; housekeeping is named separately so the numbers match the list.
-    const housekeeping = enrichment.files.filter((file) =>
-      isHousekeeping(repoConfig, file.path),
-    ).length;
+    const counted = enrichment.files.filter((file) => isHousekeeping(repoConfig, file.path)).length;
+    // All housekeeping (a lockfile bump): those files are the change, so count them as files.
+    const housekeeping = counted === enrichment.fileCount ? 0 : counted;
     const real = enrichment.fileCount - housekeeping;
     const capped = enrichment.fileCountCapped ? "+" : "";
     parts.push(
@@ -338,25 +338,43 @@ export function filesBlock(
     for (const file of sorted.slice(0, cap)) lines.push(formatFile(file));
     if (group.length > cap) lines.push(`-# and ${formatNumber(group.length - cap)} more`);
   };
+  // A push that is only housekeeping (a lockfile bump) lists those files as its changes.
+  if (changes.length === 0 && tests.length === 0) {
+    group("Changes", housekeeping);
+    return lines.join("\n");
+  }
   group("Changes", changes);
   group("Tests", tests);
 
   if (housekeeping.length > 0) {
-    const counts = new Map<string, number>();
-    for (const file of housekeeping) {
-      const name = file.path.split("/").pop() ?? file.path;
-      counts.set(name, (counts.get(name) ?? 0) + 1);
-    }
-    const distinct = [...counts.entries()];
-    const names = distinct
-      .slice(0, 3)
-      .map(([name, count]) => `${code(name)}${count > 1 ? ` ×${count}` : ""}`)
-      .join(", ");
-    const hidden = distinct.slice(3).reduce((sum, [, count]) => sum + count, 0);
-    const more = hidden > 0 ? ` and ${hidden} more` : "";
-    lines.push(`-# +${plural(housekeeping.length, "housekeeping file")}: ${names}${more}`);
+    const names = uniqueSuffixes(housekeeping.map((file) => file.path));
+    const shown = names.slice(0, 3).map(code).join(", ");
+    const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
+    lines.push(`-# +${plural(housekeeping.length, "housekeeping file")}: ${shown}${more}`);
   }
   return lines.join("\n");
+}
+
+/**
+ * The shortest path suffix that tells files apart: two Cargo.lock files read
+ * "Cargo.lock" and "playout/Cargo.lock" rather than "Cargo.lock ×2".
+ */
+export function uniqueSuffixes(paths: string[]): string[] {
+  const parts = paths.map((path) => path.split("/"));
+  const depth = parts.map(() => 1);
+  for (let changed = true; changed; ) {
+    changed = false;
+    const names = parts.map((segments, index) => segments.slice(-(depth[index] ?? 1)).join("/"));
+    names.forEach((name, index) => {
+      const clash = names.some((other, otherIndex) => otherIndex !== index && other === name);
+      const segments = parts[index] ?? [];
+      if (clash && (depth[index] ?? 1) < segments.length) {
+        depth[index] = (depth[index] ?? 1) + 1;
+        changed = true;
+      }
+    });
+  }
+  return parts.map((segments, index) => segments.slice(-(depth[index] ?? 1)).join("/"));
 }
 
 function formatFile(file: ChangedFile): string {

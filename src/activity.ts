@@ -396,7 +396,7 @@ async function issueCard(
     [emoji, verb, accent] =
       issue.state_reason === "not_planned"
         ? ["✖️", "Closed as not planned", ACCENTS.closed]
-        : ["✔️", "Closed as completed", ACCENTS.merged];
+        : ["✅", "Closed as completed", ACCENTS.merged];
   } else {
     return { skip: `issues ${action} is not reported` };
   }
