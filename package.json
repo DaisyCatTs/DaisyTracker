@@ -3,9 +3,9 @@
   "version": "2.3.6",
   "description": "A GitHub Action that posts polished Components V2 push summaries to Discord.",
   "main": "dist/index.js",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "bun": ">=1.4.5",
+    "bun": ">=1.5.0",
     "node": ">=24"
   },
   "scripts": {
